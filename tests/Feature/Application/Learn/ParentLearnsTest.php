@@ -137,7 +137,7 @@ it('parent learns list contains only children learns, not own', function () {
 
     $page = listParentLearns($parent);
 
-    $userIds = array_map(static fn ($l) => $l->userId()->value, $page->items);
+    $userIds = array_map(static fn (LearnModel $l): int => (int) $l->user_id, $page->items);
     expect($page->total)->toBe(2)
         ->and($userIds)->not->toContain($parent->id);
 });

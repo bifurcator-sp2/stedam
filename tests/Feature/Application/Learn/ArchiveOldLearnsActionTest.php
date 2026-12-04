@@ -28,7 +28,7 @@ function seedGraded(InMemoryLearnRepository $repo, DateTimeImmutable $completedA
         $start,
     );
     $learn->markDone(LearnAnswers::empty(), $completedAt);
-    $learn->markGraded(new Grade(80.0), null, $completedAt);
+    $learn->markGraded(new Grade(0.8), null, $completedAt);
 
     return $repo->save($learn);
 }

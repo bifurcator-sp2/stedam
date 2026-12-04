@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Application\Learn\Actions\CancelLearnAction;
-use App\Application\Learn\Actions\GetAnswerUploadConfigAction;
 use App\Application\Learn\Actions\GetActualLessonsAction;
 use App\Application\Learn\Actions\GetLearnSnapshotAction;
 use App\Application\Learn\Actions\GetLearnAction;
@@ -17,12 +16,13 @@ use App\Application\Learn\Actions\ListTeacherStudentsAction;
 use App\Application\Learn\Actions\LearnSaveAction;
 use App\Application\Lessons\Actions\ListLessonsAction;
 use App\Application\Learn\Actions\MarkDoneAction;
-use App\Application\Learn\Actions\SaveAnswersAction;
 use App\Application\Learn\Actions\ScheduleLearnAction;
+use App\Application\Learn\Actions\SaveLearnCommentsAction;
 use App\Application\Learn\Actions\StartLearnAction;
 use App\Application\Learn\Context\ContextResolverInterface;
 use App\Application\Learn\Context\ViewerRole;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
+use App\Application\Learn\Ports\SnapshotReaderInterface;
 use App\Application\Lessons\Actions\ListLessonTypesAction;
 use App\Application\Lessons\DTOs\LessonTypeOption;
 use App\Application\Lessons\Enums\ActualLessonsScope;
@@ -31,20 +31,24 @@ use App\Application\Learn\DTOs\GradeLearnData;
 use App\Application\Learn\DTOs\LearnListFilter;
 use App\Application\Learn\DTOs\LearnSaveData;
 use App\Application\Learn\DTOs\MarkDoneData;
-use App\Application\Learn\DTOs\SaveAnswersData;
+use App\Application\Learn\DTOs\SaveCommentsData;
 use App\Application\Learn\DTOs\ScheduleLearnData;
 use App\Application\Learn\DTOs\StartLearnData;
 use App\Domain\Learn\Entities\Learn as LearnEntity;
 use App\Domain\Learn\Enums\LearnStatus;
 use App\Domain\Learn\ValueObjects\Grade;
 use App\Domain\Learn\ValueObjects\LearnId;
+use App\Domain\Learn\ValueObjects\SnapshotHash;
 use App\Domain\Learn\ValueObjects\LessonId;
 use App\Domain\Lessons\ValueObjects\LessonId as LessonsLessonId;
 use App\Domain\Learn\ValueObjects\ScheduleDate;
 use App\Domain\Learn\ValueObjects\UserId;
+use App\Domain\Shared\Exceptions\RedirectConflict;
+use App\Http\Resources\LearnListResource;
 use App\Http\Resources\LearnResource;
 use App\Http\Resources\LessonListResource;
 use App\Http\Resources\LessonTypeResource;
+use App\Infrastructure\Blocks\TestsResolver;
 use App\Models\Learn as LearnModel;
 use App\Models\Lesson;
 use Illuminate\Http\JsonResponse;
@@ -184,6 +188,13 @@ class LearnController
 
     /**
      * Начать прохождение урока (только student).
+     *
+     * POST /learn/begin
+     *
+     * Ответ (201) — LearnResource + ключи верхнего уровня:
+     *   - answers        — ответы ученика (learns.answers);
+     *   - grader_comment — штрихи-комментарии преподавателя
+     *                      (learns.grader_comment, [] если пусто).
      */
     public function beginLearnLesson(
         Request $request,
@@ -210,45 +221,22 @@ class LearnController
         return response()->json(
             array_merge(
                 (new LearnResource($learn))->resolve($request),
-                ['answers' => $learnModel->answers ?? []],
+                [
+                    'answers'        => $learnModel->answers ?? [],
+                    'grader_comment' => $learnModel->grader_comment ?? [],
+                ],
             ),
             201,
         );
     }
 
     /**
-     * Контракт загрузки изображений-ответов (для предвалидации на фронте).
-     */
-    public function answerUploadConfig(GetAnswerUploadConfigAction $action): JsonResponse
-    {
-        return response()->json($action());
-    }
-
-    /**
-     * Автосохранение ответов (только student, своё, in_progress).
-     */
-    public function saveAnswers(Request $request, int $learn, SaveAnswersAction $action): JsonResponse
-    {
-        $user = $request->user();
-        if (!$user) {
-            return response()->json(['message' => 'Unauthenticated'], 401);
-        }
-
-        $answers = $this->parseRawAnswers($request, required: true);
-
-        $entity = $action(new SaveAnswersData(
-            learnId: new LearnId($learn),
-            viewerId: new UserId((int) $user->id),
-            answers: $answers,
-        ));
-
-        return response()->json(new LearnResource($entity));
-    }
-
-    /**
      * Сохранение learn (только владелец — своё прохождение).
      *
      * body: { learn_id: int, answers: [ { version: int, strokes: [...] }, ... ] }
+     *
+     * Ответ: { learn_id, answers, grader_comment } — grader_comment
+     * берётся из learns.grader_comment ([] если пусто).
      */
     public function saveLearn(Request $request, LearnSaveAction $action): JsonResponse
     {
@@ -268,48 +256,18 @@ class LearnController
             answers: $validated['answers'],
         ));
 
+        // Доменная сущность Learn не содержит grader_comment (он живёт
+        // только в learns и пишется отдельным портом), поэтому читаем
+        // его из модели, а не из $learn.
+        $graderComment = LearnModel::query()
+            ->whereKey($learn->id()->value)
+            ->value('grader_comment');
+
         return response()->json([
-            'learn_id' => $learn->id()?->value,
-            'answers'  => $validated['answers'],
+            'learn_id'       => $learn->id()?->value,
+            'answers'        => $validated['answers'],
+            'grader_comment' => is_array($graderComment) ? $graderComment : [],
         ]);
-    }
-
-    /**
-     * Разбирает multipart-ответы: answers[i][index], answers[i][img].
-     *
-     * Файл-картинка (перо на планшете) + позиция блока.
-     *
-     * @return list<\App\Application\Learn\DTOs\RawAnswer>
-     */
-    private function parseRawAnswers(Request $request, bool $required): array
-    {
-        $maxKilobytes = intdiv((int) config('learn.answers.max_bytes', 10 * 1024 * 1024), 1024);
-
-        $rules = [
-            'answers' => [$required ? 'required' : 'sometimes', 'array'],
-            'answers.*.index' => ['required', 'integer', 'min:1'],
-            'answers.*.img' => [
-                'required',
-                'file',
-                'max:'.$maxKilobytes,
-                'mimetypes:'.implode(',', (array) config('learn.answers.allowed_mimes', ['image/png', 'image/jpeg', 'image/webp'])),
-            ],
-        ];
-
-        $validated = $request->validate($rules);
-
-        $raw = [];
-        foreach ($validated['answers'] ?? [] as $entry) {
-            if (!isset($entry['index'], $entry['img'])) {
-                continue;
-            }
-            $raw[] = new \App\Application\Learn\DTOs\RawAnswer(
-                (int) $entry['index'],
-                $entry['img'],
-            );
-        }
-
-        return $raw;
     }
 
     /**
@@ -320,8 +278,18 @@ class LearnController
      * Если answers переданы — они записываются в learns.answers при смене
      * статуса (как при обычном сохранении learn); иначе фиксируются уже
      * автосохранённые ответы.
+     *
+     * Ответ при успехе — 409 с заголовком `X-Redirect-To: /grade/{id}`
+     * (RedirectConflict): строка оценки (learn_grades) заводится здесь же
+     * при переходе в done, а клиент уводится на страницу её результата —
+     * так же, как StartLearnAction уводит на результат уже пройденного урока.
      */
-    public function markDone(Request $request, int $learn, MarkDoneAction $action): JsonResponse
+    public function markDone(
+        Request $request,
+        int $learn,
+        MarkDoneAction $action,
+        LearnRepositoryInterface $learns,
+    ): JsonResponse
     {
         $user = $request->user();
         if (!$user) {
@@ -338,11 +306,47 @@ class LearnController
             answers: $validated['answers'] ?? [],
         ));
 
-        return response()->json(new LearnResource($entity));
+        // Строка оценки (learn_grades) заводится при переходе в done
+        // (MarkDoneAction); учитель проверяет её по /grade/{learn_grades.id}.
+        //$gradeId = $learns->findGradeIdByLearnId($entity->id());
+
+        throw new RedirectConflict(
+            "/grade/{$learn}",
+            "Learn {$learn} sent to review",
+        );
     }
 
     /**
-     * Учитель оценивает прохождение своего ученика.
+     * Учитель оценивает прохождение своего ученика (done → graded).
+     *
+     * POST /learns/{learn}/grade
+     *
+     * body: { grade: number, grader_comment?: array, grade_info?: array }
+     * grade 0..1, grader_comment — штрихи, grade_info — оценки по заданиям.
+     *
+     * Границы:
+     *   - право canGrade (+ прохождение в зоне видимости) проверяет GradeLearnAction по ViewerContext;
+     *   - оценивать можно только чужое прохождение (не своё) в статусе done;
+     *     повторная оценка (уже graded) недоступна.
+     *
+     * Куда пишется:
+     *   - grade / grader_user_id / grade_info — в строку learn_grades;
+     *   - grader_comment (штрихи) — в learns.grader_comment (JSONB).
+     *
+     * Ответ: LearnResource — прохождение со статусом graded и выставленной оценкой.
+     *
+     * --- Миграция для фронта (grader_comment переехал в learns) ---
+     * Контракт запроса НЕ изменился: grader_comment по-прежнему уходит
+     * в теле grade-запроса массивом штрихов.
+     * Изменилось место ЧТЕНИЯ: комментарий больше не приходит в составе
+     * learn_grades (GET /learns/{learn} → grade / learn_grade).
+     * Теперь он отдаётся в GET /learns/{learn} отдельным ключом верхнего
+     * уровня `grader_comment` (значение из learns; [] если пусто).
+     * Что поправить на фронте:
+     *   1. читать комментарии из ответа learn-а (ключ `grader_comment`),
+     *      а не из `learn_grade.grader_comment`;
+     *   2. отправку не трогаем — ключ grader_comment в теле запроса
+     *      сохраняет прежнее имя и формат.
      */
     public function grade(Request $request, int $learn, GradeLearnAction $action): JsonResponse
     {
@@ -352,13 +356,59 @@ class LearnController
         }
 
         $validated = $request->validate([
-            'score' => ['required', 'numeric', 'between:0,100'],
+            'grade'          => ['required', 'numeric', 'between:0,1'],
+            'grader_comment' => ['nullable', 'array'],
+            'grade_info'     => ['nullable', 'array'],
         ]);
 
         $entity = $action(new GradeLearnData(
             learnId: new LearnId($learn),
             viewerId: new UserId((int) $user->id),
-            grade: new Grade((float) $validated['score']),
+            grade: new Grade((float) $validated['grade']),
+            comment: $validated['grader_comment'] ?? [],
+            gradeInfo: $validated['grade_info'] ?? [],
+        ));
+
+        return response()->json(new LearnResource($entity));
+    }
+
+    /**
+     * Учитель сохраняет штрихи-комментарии к ответам ученика без оценки.
+     *
+     * POST /learns/{learn}/save-comments
+     *
+     * body: { grader_comment: array }  // штрихи
+     *
+     * Пишется в learns.grader_comment (JSONB).
+     * Статус прохождения, grade/grader_user_id и строку learn_grades не трогает.
+     * Права (canGrade + зона видимости) и запрет чужих прохождений —
+     * те же, что в GradeLearnAction (см. SaveLearnCommentsAction).
+     *
+     * Ответ: LearnResource — прохождение без изменений статуса.
+     *
+     * --- Миграция для фронта (grader_comment переехал в learns) ---
+     * Контракт запроса НЕ изменился: ключ `grader_comment` (массив штрихов)
+     * отправляется как раньше.
+     * Чтение: комментарий больше не приходит в составе learn_grades;
+     * в GET /learns/{learn} он отдаётся отдельным ключом верхнего уровня
+     * `grader_comment` ([] если пусто). Фронт должен читать его оттуда,
+     * а не из `learn_grade.grader_comment`.
+     */
+    public function save_comments(Request $request, int $learn, SaveLearnCommentsAction $action): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['message' => 'Unauthenticated'], 401);
+        }
+
+        $validated = $request->validate([
+            'grader_comment' => ['nullable', 'array'],
+        ]);
+
+        $entity = $action(new SaveCommentsData(
+            learnId: new LearnId($learn),
+            viewerId: new UserId((int) $user->id),
+            comment: $validated['grader_comment'] ?? [],
         ));
 
         return response()->json(new LearnResource($entity));
@@ -413,23 +463,142 @@ class LearnController
 
     /**
      * Одно прохождение по id (в рамках контекста смотрящего).
+     *
+     * Основная часть — в той же проекции, что элемент списка
+     * GET /teacher/learns (LearnListResource), но без lesson_id/lesson_title/tax_id,
+     * плюс ключи:
+     *   - `grade`            — строка learn_grades (с вложенным learn) или null;
+     *                          вложенный `grader` заменён ключом `grader_user`:
+     *                          проекция User::token() → { id, name, email }
+     *                          (name — ФИО из user_data) или null;
+     *   - `learn_grade`      — та же строка learn_grades или null;
+     *   - `grader_comment`   — штрихи-комментарии преподавателя к ответам
+     *                          (learns.grader_comment, [] если пусто);
+     *   - `testsWithAnswers` — задания с эталонами и ответами ученика, ровно
+     *                          как в MLpregrader (TestsResolver); отдаётся
+     *                          всегда, независимо от наличия learn_grades
+     *                          ([] если у прохождения нет снапшота).
      */
-    public function show(Request $request, int $learn, GetLearnAction $action): JsonResponse
-    {
+    public function show(
+        Request $request,
+        int $learn,
+        GetLearnAction $action,
+        TestsResolver $testsResolver,
+        SnapshotReaderInterface $snapshotReader,
+        ListLessonTypesAction $listLessonTypes,
+    ): JsonResponse {
         $user = $request->user();
         if (!$user) {
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
-        $entity = $action(new LearnId($learn), new UserId((int) $user->id));
+        // Проверяет видимость прохождения для смотрящего (scope контекста).
+        $action(new LearnId($learn), new UserId((int) $user->id));
 
-        return response()->json(new LearnResource($entity));
+        $learnModel = LearnModel::query()
+            ->with(['user', 'lesson.taxonomies', 'latestGrade.grader.userData'])
+            ->findOrFail($learn);
+
+        $grade = $learnModel->latestGrade;
+
+        // Задания глазами ML-проверки: тот же набор, что уходит в MLpregrader.
+        // Отдаём всегда — предварительная оценка ещё может не существовать,
+        // а учитель уже должен видеть задания с ответами ученика.
+        // Пустой snapshot (learn без заданий) — это [], а не null.
+        $testsWithAnswers = $testsResolver->resolveForLearn($learnModel);
+
+        $payload = (new LearnListResource($learnModel))->resolve($request);
+
+        // Для этого ответа владелец — только id/name/email.
+        if (is_array($payload['user'] ?? null)) {
+            $payload['user'] = array_intersect_key(
+                $payload['user'],
+                array_flip(['id', 'name', 'email']),
+            );
+        }
+
+        // Данные урока в ответе не нужны (lesson_title/tax_id), как и сам id урока.
+        unset($payload['lesson_id'], $payload['lesson_title'], $payload['tax_id']);
+
+        // `learn_grade` — та же строка, но без вложенного learn
+        // (grader_comment живёт в learns, а не в learn_grades).
+        $learnGrade = $grade === null ? null : $grade->toArray();
+
+        // `grade` — строка learn_grades + `grader_user` вместо вложенного
+        // `grader`: наружу отдаём только проекцию User::token()
+        // ({id, name, email}), а не все данные оценившего.
+        $gradePayload = $grade === null ? null : array_merge(
+            array_diff_key($grade->toArray(), ['grader' => true]),
+            ['grader_user' => $grade->grader?->token()],
+        );
+
+        return response()->json(array_merge(
+            $payload,
+            [
+                'grade'            => $gradePayload,
+                'learn_grade'      => $learnGrade,
+                // Штрихи-комментарии преподавателя к ответам ученика.
+                'grader_comment'   => $learnModel->grader_comment ?? [],
+                'testsWithAnswers' => $testsWithAnswers,
+                // Весь снапшот урока по хэшу из learns.lesson_snapshot.
+                'lesson_snapshot'  => $this->readSnapshot($learnModel, $snapshotReader),
+                // Справочник типов урока (как в GET /learn/snapshot/{learn}).
+                'lesson_types'     => array_map(
+                    fn (LessonTypeOption $option): array => (new LessonTypeResource($option))->resolve($request),
+                    $listLessonTypes(),
+                ),
+            ],
+        ));
+    }
+
+    /**
+     * Снапшот урока прохождения (JSON по learns.lesson_snapshot) как массив.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function readSnapshot(LearnModel $learn, SnapshotReaderInterface $reader): ?array
+    {
+        $rawHash = (string) $learn->lesson_snapshot;
+        if (!preg_match('/^[a-f0-9]{64}$/', $rawHash)) {
+            return null;
+        }
+
+        $snapshot = json_decode($reader->read(new SnapshotHash($rawHash)), true);
+
+        return is_array($snapshot) ? $snapshot : null;
     }
 
     /**
      * Прохождения «моих» пользователей (учеников/детей) с фильтрами.
      *
-     * GET /teacher/learns?status[]=done&lesson_id=1&date_from=...&date_to=...
+     * GET /teacher/learns
+     *
+     * Фронт передаёт только нужные параметры; все — необязательные:
+     *   - search        — поиск (см. ниже);
+     *   - status[]      — фильтр по статусам: created|scheduled|in_progress|done|graded
+     *                     (можно несколько: ?status[]=done&status[]=graded);
+     *   - lesson_id     — только прохождения конкретного урока;
+     *   - date_from     — created_at >= (ISO-8601);
+     *   - date_to       — created_at <= (ISO-8601);
+     *   - include_archived — true, чтобы показать архив (учитывается только
+     *                     для teacher/methodologist/headteacher);
+     *   - page          — страница, с 1 (по умолчанию 1);
+     *   - per_page      — размер страницы 1..100 (по умолчанию 20).
+     *
+     * Поиск (?search=) работает по приоритету:
+     *   1. если ввели число — по id прохождения / id урока / id ученика
+     *      (если по числу ничего не найдено — переход к шагам 2–3);
+     *   2. по ФИО ученика (имя, фамилия, отчество) и email;
+     *   3. по названию (title) и описанию (description) урока —
+     *      каждое слово запроса должно встретиться.
+     *
+     * Ответ:
+     *   { data: LearnResource[], meta: { current_page, per_page, total, last_page, has_more_pages } }
+     *
+     * Примеры:
+     *   GET /teacher/learns?search=Иван
+     *   GET /teacher/learns?status[]=done&page=2&per_page=50
+     *   GET /teacher/learns?search=123&lesson_id=10
      */
     public function teacherLearns(
         Request $request,
@@ -449,10 +618,7 @@ class LearnController
         $page = $action($viewerId, $filter);
 
         return response()->json([
-            'data' => array_map(
-                fn (LearnEntity $e): array => (new LearnResource($e))->resolve($request),
-                $page->items,
-            ),
+            'data' => LearnListResource::collection($page->items)->resolve($request),
             'meta' => [
                 'current_page' => $page->page,
                 'per_page'    => $page->perPage,
@@ -614,6 +780,7 @@ class LearnController
         $lessonId = $request->integer('lesson_id');
         $dateFrom = $request->input('date_from');
         $dateTo = $request->input('date_to');
+        $search = $request->query('search');
 
         // Архив видят только кураторы (teacher/methodologist/headteacher);
         // родитель — read-only и никогда не видит архив.
@@ -630,6 +797,7 @@ class LearnController
             page: max(1, (int) $request->integer('page', 1)),
             perPage: max(1, min((int) $request->integer('per_page', 20), 100)),
             includeArchived: $includeArchived,
+            search: is_string($search) ? $search : null,
         );
     }
 }

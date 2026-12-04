@@ -52,21 +52,19 @@ function createLessonRow(User $owner): Lesson
     return $lesson;
 }
 
-function createLearnRow(User $student, Lesson $lesson, string $status, ?float $score = null): void
+function createLearnRow(User $student, Lesson $lesson, string $status, ?float $grade = null): void
 {
-    $data = [
+    $learn = LearnModel::create([
         'user_id'     => $student->id,
         'lesson_id'   => $lesson->id,
         'status'      => $status,
         'status_date' => now(),
-    ];
+    ]);
 
-    // score — NOT NULL DEFAULT 0; не пишем null явно.
-    if ($score !== null) {
-        $data['score'] = $score;
+    // Оценка живёт в learn_grades.grade (0..1), доля, а не score 0..100.
+    if ($grade !== null) {
+        $learn->grades()->create(['grade' => $grade / 100]);
     }
-
-    LearnModel::create($data);
 }
 
 function listStudents(User $teacher, ?string $search = null, int $page = 1, int $perPage = 20)
@@ -117,7 +115,8 @@ it('computes aggregates per student', function () {
         ->and($summary->inProgress)->toBe(1)
         ->and($summary->awaitingGrade)->toBe(1)
         ->and($summary->graded)->toBe(2)
-        ->and($summary->avgScore)->toBe(70.0);
+        // learn_grades.grade — доля 0..1, поэтому среднее 0.7.
+        ->and($summary->avgScore)->toBe(0.7);
 });
 
 it('filters by search', function () {

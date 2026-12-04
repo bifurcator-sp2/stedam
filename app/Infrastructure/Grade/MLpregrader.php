@@ -2,13 +2,14 @@
 
 namespace App\Infrastructure\Grade;
 
+use App\Application\Course\DTOs\LessonPreGrade;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\SnapshotReaderInterface;
+use App\Application\Course\Strategies\LessonPreGradeEstimator;
 use App\Enums\LearnGradeStatus;
 use App\Infrastructure\Blocks\TestsResolver;
 use App\Models\LearnGrade;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 final readonly class MLpregrader
@@ -78,39 +79,31 @@ final readonly class MLpregrader
             foreach ($testsWithAnswersForMLgrading as $test) {
                 $studentAnswer = $test['student_answer'] ?? null;
 
-                // Если ответ пришёл картинкой (data URI) — отдаём её напрямую,
-                // без рендера штрихов.
-                if (is_array($studentAnswer) && is_string($studentAnswer['data_uri'] ?? null)) {
-                    $studentPng = null;
-                    $dataUri = $studentAnswer['data_uri'];
-                } else {
-                    // Ответ отсутствует или пришёл штрихами. Пустой ответ
-                    // рендерим в пустой холст: грейдер должен оценить, что
-                    // решения нет, а в дебаге будет видно пустое изображение.
-                    $strokeBlocks = is_array($studentAnswer) && is_array($studentAnswer['strokeBlocks'] ?? null)
-                        ? $studentAnswer['strokeBlocks']
-                        : [];
-                    $width  = (int) ($studentAnswer['width'] ?? 854);
-                    $height = (int) ($studentAnswer['height'] ?? 314);
+                // Ответ пришёл штрихами. Пустой ответ рендерим в пустой холст:
+                // грейдер должен оценить, что решения нет, а в дебаге будет
+                // видно пустое изображение.
+                $strokeBlocks = is_array($studentAnswer) && is_array($studentAnswer['strokeBlocks'] ?? null)
+                    ? $studentAnswer['strokeBlocks']
+                    : [];
+                $width  = (int) ($studentAnswer['width'] ?? 854);
+                $height = (int) ($studentAnswer['height'] ?? 314);
 
-                    // render->stream в цикле: каждый PNG живёт только до конца
-                    // итерации, память не копится на больших уроках.
-                    // saveDebugImage: копия сохраняется всегда — включая пустые
-                    // ответы без штрихов, чтобы на диске было видно пустой холст.
-                    $studentPng = $this->render->stream(
-                        $strokeBlocks,
-                        $width,
-                        $height,
-                        saveDebugImage: true,
-                    );
-                    $dataUri = null;
-                }
+                // render->stream в цикле: каждый PNG живёт только до конца
+                // итерации, память не копится на больших уроках.
+                // saveDebugImage: копия сохраняется всегда — включая пустые
+                // ответы без штрихов, чтобы на диске было видно пустой холст.
+                $studentPng = $this->render->stream(
+                    $strokeBlocks,
+                    $width,
+                    $height,
+                    saveDebugImage: true,
+                );
 
                 try {
                     $verdict = $grader->grade(
                         questionHtml:  (string) ($test['task'] ?? ''),
                         referenceHtml: (string) ($test['solution'] ?? ''),
-                        studentPng:    $studentPng ?? $this->streamFromDataUri($dataUri, saveDebugImage: true),
+                        studentPng:    $studentPng,
                     );
                     $checkedTests++;
                     $totalTokens += (int) ($verdict['tokens'] ?? 0);
@@ -169,27 +162,20 @@ final readonly class MLpregrader
                 round((memory_get_peak_usage(false) - $memoryBase) / 1048576, 3),
             );
 
-            // Средние считаем только по заданиям, прошедшим проверку без ошибок.
-            $scores = [];
-            $confidences = [];
-            foreach ($results as $result) {
-                if ($result['score'] !== null && $result['confidence'] !== null) {
-                    $scores[] = $result['score'];
-                    $confidences[] = $result['confidence'];
-                }
-            }
+            // Предварительная оценка и уверенность — по одной методике
+            // GradeRender.vue (средневзвешенные по сложности заданий).
+            $estimate = (new LessonPreGradeEstimator())
+                ->estimate(LessonPreGrade::fromArray($results));
 
             $coverage = $totalTests > 0 ? $checkedTests / $totalTests : 0.0;
-            $avgScore = $scores !== [] ? array_sum($scores) / count($scores) : null;
-            $avgConfidence = $confidences !== [] ? array_sum($confidences) / count($confidences) : null;
 
             /*Log::info('ML pregrade results', [
                 'grade_id' => $grade->id,
                 'results'  => $results,
             ]);*/
 
-            $preGrade = $this->clamp01($avgScore);
-            $preGradeConfidence = $this->clamp01($avgConfidence);
+            $preGrade = $this->clamp01($estimate->score);
+            $preGradeConfidence = $this->clamp01($estimate->confidence);
 
             $updated = LearnGrade::query()
                 ->whereKey($grade->id)
@@ -211,6 +197,11 @@ final readonly class MLpregrader
                     'pre_grade_confidence'  => $preGradeConfidence,
                     'pre_grade_coverage'    => $coverage,
                     'pre_grade_info'        => json_encode($results, JSON_UNESCAPED_UNICODE),
+                    // Методика ровно в форме ответа /courses/pre-grade-estimate.
+                    'pre_grade_estimate'    => json_encode(
+                        $estimate->toArray(),
+                        JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+                    ),
                     'pre_grade_cost'        => (float) $totalTokens,
                     'pre_grade_time'        => $elapsedSeconds,
                     'pre_grade_memory'      => $peakMemoryMb,
@@ -264,36 +255,5 @@ final readonly class MLpregrader
         }
 
         return max(0.01, min(1.0, round($value, 4)));
-    }
-
-    /**
-     * Оборачивает готовый data URI картинки в поток, чтобы отдать его в grader.
-     *
-     * @param bool $saveDebugImage сохранить копию картинки в temp/stroke_render (отладка)
-     *
-     * @return resource
-     */
-    private function streamFromDataUri(string $dataUri, bool $saveDebugImage = false)
-    {
-        $comma = strpos($dataUri, ',');
-        $binary = base64_decode($comma === false ? $dataUri : substr($dataUri, $comma + 1), true);
-        $binary = $binary === false ? '' : $binary;
-
-        if ($saveDebugImage && $binary !== '') {
-            Storage::disk('local')->put(
-                'temp/stroke_render/' . bin2hex(random_bytes(16)) . '.png',
-                $binary,
-            );
-        }
-
-        $stream = fopen('php://temp', 'r+b');
-        if ($stream === false) {
-            throw new \RuntimeException('Не удалось создать поток для PNG');
-        }
-
-        fwrite($stream, $binary);
-        rewind($stream);
-
-        return $stream;
     }
 }

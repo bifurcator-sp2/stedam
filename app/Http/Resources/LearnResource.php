@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Resources;
 
-use App\Application\Learn\Ports\AnswerStorageInterface;
 use App\Domain\Learn\Entities\Learn;
-use App\Domain\Learn\ValueObjects\AnswerImage;
 use DateTimeInterface;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -25,7 +23,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
  *   score           — оценка (для graded)
  *   graded_by       — кто оценил (null — автоматически)
  *   questions       — сгенерированные задания прохождения (только proc-блоки)
- *   answers         — ответы ученика (изображения, только на задания)
+ *   answers         — ответы ученика (блоки-штрихи, только на задания)
  *   complete_date   — момент перехода в done
  *   archived_at     — архив (системный)
  *   updated_at      — приблизительный момент последнего изменения (= statusDate)
@@ -59,26 +57,12 @@ class LearnResource extends JsonResource
     }
 
     /**
-     * Ответы-изображения как [{index, url}].
+     * Ответы ученика — сырые блоки-штрихи из learns.answers.
      *
-     * @return list<array{index: int, url: string}>
+     * @return list<array<string, mixed>>
      */
     private function answersPayload(Learn $learn): array
     {
-        $images = $learn->answers()->images();
-        if ($images === []) {
-            return [];
-        }
-
-        /** @var AnswerStorageInterface $storage */
-        $storage = app(AnswerStorageInterface::class);
-
-        return array_map(
-            static fn (AnswerImage $img): array => [
-                'index' => $img->index,
-                'url'   => $storage->urlFor($img),
-            ],
-            $images,
-        );
+        return $learn->answers()->toArray();
     }
 }

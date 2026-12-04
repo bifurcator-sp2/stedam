@@ -7,7 +7,7 @@ namespace App\Domain\Learn\Entities;
 use App\Domain\Learn\Enums\LearnCategory;
 use App\Domain\Learn\Enums\LearnStatus;
 use App\Domain\Learn\Events\LearnStatusChanged;
-use App\Domain\Learn\Exceptions\InvalidAnswerImage;
+use App\Domain\Learn\Exceptions\InvalidAnswers;
 use App\Domain\Learn\Exceptions\InvalidStatusTransition;
 use App\Domain\Learn\Exceptions\LearnAlreadyGraded;
 use App\Domain\Learn\Exceptions\SnapshotMissing;
@@ -428,10 +428,10 @@ final class Learn
 
         $questionIndices = $this->questions->indices();
 
-        foreach ($answers->images() as $image) {
-            if (!in_array($image->index, $questionIndices, true)) {
-                throw new InvalidAnswerImage(
-                    "Answer index {$image->index} does not correspond to any question"
+        foreach ($answers->indices() as $index) {
+            if (!in_array($index, $questionIndices, true)) {
+                throw new InvalidAnswers(
+                    "Answer index {$index} does not correspond to any question"
                 );
             }
         }

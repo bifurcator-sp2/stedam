@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Infrastructure\Course\Persistence;
 
 use App\Application\Course\Ports\CourseAssignmentRepositoryInterface;
+use App\Application\Shared\Pagination\PaginatedResult;
 use App\Domain\Course\Entities\CourseAssignment;
 use App\Domain\Course\ValueObjects\CourseAssignmentId;
 use App\Domain\Course\ValueObjects\CourseCompletion;
@@ -12,7 +13,9 @@ use App\Domain\Course\ValueObjects\CourseGrade;
 use App\Domain\Course\ValueObjects\CourseId;
 use App\Domain\Course\ValueObjects\UserId;
 use App\Models\CourseAssignment as AssignmentModel;
+use App\Models\User;
 use DateTimeImmutable;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Eloquent-репозиторий назначений курса.
@@ -71,6 +74,84 @@ final readonly class EloquentCourseAssignmentRepository implements CourseAssignm
             ->get()
             ->map(fn (AssignmentModel $model) => $this->toDomain($model))
             ->all();
+    }
+
+    public function paginateByCourse(
+        CourseId $courseId,
+        ?string $search,
+        bool $searchById,
+        int $page,
+        int $perPage,
+    ): PaginatedResult {
+        $perPage = max(1, min($perPage, 100));
+        $page = max(1, $page);
+
+        $query = AssignmentModel::query()->where('course_id', $courseId->value);
+
+        // Поиск — ровно как в GET /users (Community): по id либо по
+        // email/ФИО ученика. Назначение строкой привязано к users.id, поэтому
+        // фильтр по ученику — это EXISTS-подзапрос по users (+ join user_data).
+        $this->applySearch($query, $search, $searchById);
+
+        // Ученик виден, только если его назначение ещё есть (внутренний JOIN
+        // по users отсекает назначения удалённых пользователей).
+        $rows = $query
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('users')->whereColumn('users.id', 'course_assignments.student_id'))
+            ->orderByDesc('course_assignments.student_id')
+            ->forPage($page, $perPage + 1)
+            ->get();
+
+        $hasMore = $rows->count() > $perPage;
+        $items = $rows->take($perPage)->map(fn (AssignmentModel $model) => $this->toDomain($model))->values()->all();
+
+        $seen = ($page - 1) * $perPage + count($items);
+
+        return new PaginatedResult(
+            items: $items,
+            total: $seen + ($hasMore ? 1 : 0),
+            page: $page,
+            perPage: $perPage,
+        );
+    }
+
+    /**
+     * Поиск назначений по ученику — та же семантика, что у GET /users.
+     *
+     * @param Builder<AssignmentModel> $query
+     */
+    private function applySearch(Builder $query, ?string $search, bool $searchById): void
+    {
+        if ($search === null) {
+            return;
+        }
+
+        if ($searchById) {
+            $query->where('student_id', (int) $search);
+
+            return;
+        }
+
+        $like = self::escapeLike(mb_strtolower($search));
+
+        $query->whereIn('student_id', User::query()
+            ->select('users.id')
+            ->where(function ($q) use ($like): void {
+                $q->whereRaw('lower(users.email) like ?', ["%{$like}%"])
+                    ->orWhereHas('userData', function ($data) use ($like): void {
+                        $data->whereRaw('lower(user_data.first_name) like ?', ["%{$like}%"])
+                            ->orWhereRaw('lower(user_data.last_name) like ?', ["%{$like}%"])
+                            ->orWhereRaw('lower(user_data.middle_name) like ?', ["%{$like}%"]);
+                    });
+            }));
+    }
+
+    /**
+     * Экранирование спецсимволов LIKE (\, %, _), чтобы «%» в поиске
+     * не превращался в шаблон «любая подстрока».
+     */
+    private static function escapeLike(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
     }
 
     public function listByStudent(UserId $studentId): array

@@ -8,11 +8,13 @@ use App\Application\Learn\Concerns\DrainsLearnEvents;
 use App\Application\Learn\Context\ContextResolverInterface;
 use App\Application\Learn\DTOs\GradeLearnData;
 use App\Application\Learn\Exceptions\LearnAccessDenied;
+use App\Application\Learn\Ports\LearnCommentWriterInterface;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\StatusLoggerInterface;
 use App\Application\Shared\Clock;
 use App\Domain\Learn\Entities\Learn;
 use App\Domain\Learn\Exceptions\LearnNotFound;
+use App\Models\LearnGrade;
 
 /**
  * Учитель оценивает прохождение своего ученика (done → graded).
@@ -29,6 +31,7 @@ final readonly class GradeLearnAction
         private ContextResolverInterface $contextResolver,
         private StatusLoggerInterface $statusLogger,
         private Clock $clock,
+        private LearnCommentWriterInterface $comments,
     ) {}
 
     public function __invoke(GradeLearnData $data): Learn
@@ -54,9 +57,34 @@ final readonly class GradeLearnAction
         }
 
         $learn->markGraded($data->grade, $data->viewerId, $this->clock->now());
+
+        // События перехода (log + шина) до записи в БД: падение записи оценки
+        // не должно лишать курсы уведомления, а подписчик не теряет аудит.
+        $this->drainLearnEvents($learn);
+
         $learn = $this->learns->save($learn);
 
-        $this->drainLearnEvents($learn);
+        // Итоговая оценка живёт в learn_grades (последнюю строку читают
+        // листинги и адаптер курсов): фиксируем там оценку, оценившего
+        // и оценки по заданиям (grade_info).
+        LearnGrade::query()->updateOrCreate(
+            ['learn_id' => $learn->id()->value],
+            ['grade' => $data->grade->value, 'grader_user_id' => $data->viewerId->value],
+        );
+
+        // Оценки по заданиям — только если фронт их прислал,
+        // чтобы не затереть ранее сохранённые.
+        if ($data->gradeInfo !== []) {
+            LearnGrade::query()
+                ->where('learn_id', $learn->id()->value)
+                ->update(['grade_info' => $data->gradeInfo]);
+        }
+
+        // Штрихи-комментарии к ответам — в learns.grader_comment.
+        // Только если фронт их прислал, чтобы не затереть ранее сохранённые.
+        if ($data->comment !== []) {
+            $this->comments->replaceGraderComment($learn->id(), $data->comment);
+        }
 
         return $learn;
     }

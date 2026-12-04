@@ -48,7 +48,7 @@ it('categorises done as AwaitingGrade', function () {
 it('categorises graded as Graded', function () {
     $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
     $learn->markDone(LearnAnswers::empty(), domainLater());
-    $learn->markGraded(new Grade(90), new UserId(2), domainLater());
+    $learn->markGraded(new Grade(0.9), new UserId(2), domainLater());
 
     expect($learn->isGraded())->toBeTrue()
         ->and($learn->category(domainNow(), domainZone()))->toBe(LearnCategory::Graded);

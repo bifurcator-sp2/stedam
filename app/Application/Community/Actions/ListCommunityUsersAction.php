@@ -6,34 +6,35 @@ namespace App\Application\Community\Actions;
 
 use App\Application\Community\DTOs\UserListFilter;
 use App\Application\Community\Ports\RelationsQueryInterface;
-use App\Application\Direction;
 use App\Application\Shared\Pagination\PaginatedResult;
-use App\Domain\Community\ValueObjects\RelationType;
+use App\Domain\Community\ValueObjects\RelationView;
 use App\Domain\Community\ValueObjects\UserId;
 use App\Domain\Community\ValueObjects\UserSummary;
 
 /**
  * Люди из связей текущего пользователя — GET /users.
  *
- * Пример: `?search=165&relation=teacher&counterpart_role=student&page=1&per_page=20`
- * → ученики текущего пользователя в его роли учителя.
+ * Отбор по функциональному значению относительно текущего пользователя
+ * задаётся одним ключом `relation` — значением RelationView:
  *
- * Action нормализует «сырые» query-параметры в UserListFilter и отдаёт
- * выборку порту; SQL-детали живут в инфраструктуре.
+ *   ?relation=studentsOfTeacher        — мои ученики;
+ *   ?relation=teachersOfStudent        — мои учителя;
+ *   ?relation=childrenOfParent         — мои дети;
+ *   ?relation=parentsOfChild           — мои родители;
+ *   ?relation=teachersOfMethodologist  — учителя, где я методист;
+ *   ?relation=methodologistsOfTeacher  — мои методисты;
+ *   ?relation=methodologistsOfHeadteacher — методисты, где я завуч;
+ *   ?relation=headteachersOfMethodologist — мои завучи.
  *
- *   — relation        — тип ребра (RelationType::value), например `teacher`;
- *   — counterpart_role — роль человека на другом конце ребра
- *                       (для `teacher` это `student`);
- *   — direction       — сторона участия текущего пользователя
- *                       (`outgoing` по умолчанию, `incoming`);
- *   — roles[]         — роли, которыми человек должен обладать одновременно;
- *   — search          — число → поиск по users.id; строка от 3 символов →
- *                       вхождения по email/ФИО.
+ *   — roles[]  — роли, которыми человек должен обладать одновременно;
+ *   — search   — число → поиск по users.id; строка от 3 символов →
+ *                вхождения по email/ФИО;
+ *   — assign_for_course_id — положительное целое: из выдачи убираются
+ *                пользователи, уже назначенные на этот курс. Невалидное
+ *                значение (не int, ≤ 0) игнорируется.
  *
- * relation и counterpart_role — одна пара: если пришёл только один из них,
- * фильтр по связям не применяется. Неизвестный код связи (или роли на другом
- * конце ребра) даёт пустой результат: запрос явно просит то, чего в графе
- * не бывает.
+ * Неизвестное значение relation или отсутствие у текущего пользователя
+ * роли участия — пустой результат: запрос просит то, чего нет.
  */
 final readonly class ListCommunityUsersAction
 {
@@ -45,29 +46,25 @@ final readonly class ListCommunityUsersAction
     ) {}
 
     /**
+     * @param list<string> $viewerRoles роли текущего пользователя (Spatie)
      * @param array<string, mixed> $input query-параметры запроса
      * @return PaginatedResult<UserSummary>
      */
-    public function paginate(UserId $viewerId, array $input, int $page, int $perPage): PaginatedResult
+    public function paginate(UserId $viewerId, array $viewerRoles, array $input, int $page, int $perPage): PaginatedResult
     {
         $filter = self::buildFilter($input);
 
-        if ($filter->usesRelations() && !self::isKnownRelationPair($filter)) {
+        // relation задан, но не распознан (старые relation=counterpart_role,
+        // опечатки) — запрос просит то, чего нет: пустой список.
+        if (self::hasRelationParam($input) && $filter->relation === null) {
             return new PaginatedResult([], 0, $page, $perPage);
         }
 
-        return $this->relations->paginateCounterparts($viewerId->value, $filter, $page, $perPage);
-    }
+        if ($filter->relation !== null && ! in_array($filter->relation->viewerRole(), $viewerRoles, true)) {
+            return new PaginatedResult([], 0, $page, $perPage);
+        }
 
-    /**
-     * relation и counterpart_role корректны как пара: ребро существует и
-     * роль на другом конце — та, которую задаёт тип ребра.
-     */
-    private static function isKnownRelationPair(UserListFilter $filter): bool
-    {
-        $type = RelationType::tryFrom((string) $filter->relation);
-
-        return $type !== null && $type->counterpartRole() === $filter->counterpartRole;
+        return $this->relations->paginateCounterparts($viewerId->value, $viewerRoles, $filter, $page, $perPage);
     }
 
     /**
@@ -77,32 +74,51 @@ final readonly class ListCommunityUsersAction
     {
         [$search, $searchById] = self::buildSearch($input['search'] ?? null);
 
-        [$relation, $counterpartRole] = self::buildRelationPair(
-            self::buildCode($input['relation'] ?? null),
-            self::buildCode($input['counterpart_role'] ?? null),
-        );
-
         return new UserListFilter(
             search: $search,
             searchById: $searchById,
-            relation: $relation,
-            counterpartRole: $counterpartRole,
-            direction: Direction::tryFrom((string) ($input['direction'] ?? '')) ?? Direction::Outgoing,
+            relation: self::buildView($input['relation'] ?? null),
             roleNames: self::buildRoles($input['roles'] ?? null),
+            assignForCourseId: self::buildCourseId($input['assign_for_course_id'] ?? null),
         );
     }
 
     /**
-     * relation и counterpart_role работают только парой: одиночный
-     * параметр игнорируется.
-     *
-     * @return array{0: ?string, 1: ?string}
+     * assign_for_course_id: только валидный int > 0 включает фильтр.
+     * Всё остальное (null, строка «abc», 0, отрицательные) — фильтра нет.
      */
-    private static function buildRelationPair(?string $relation, ?string $counterpartRole): array
+    private static function buildCourseId(mixed $raw): ?int
     {
-        return $relation !== null && $counterpartRole !== null
-            ? [$relation, $counterpartRole]
-            : [null, null];
+        if (is_string($raw) && filter_var($raw, FILTER_VALIDATE_INT) !== false) {
+            $raw = (int) $raw;
+        }
+
+        if (! is_int($raw) || $raw <= 0) {
+            return null;
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Был ли в запросе параметр relation вообще (в том числе пустой).
+     */
+    private static function hasRelationParam(array $input): bool
+    {
+        return array_key_exists('relation', $input) && $input['relation'] !== null;
+    }
+
+    /**
+     * Код взгляда из query-параметра. Неизвестный код (в том числе старые
+     * relation=counterpart_role) даёт null — фильтр по связям не применяется.
+     */
+    private static function buildView(mixed $raw): ?RelationView
+    {
+        if (! is_string($raw)) {
+            return null;
+        }
+
+        return RelationView::tryFrom(trim($raw));
     }
 
     /**
@@ -117,7 +133,7 @@ final readonly class ListCommunityUsersAction
             return [(string) max(0, $raw), true];
         }
 
-        if (!is_string($raw)) {
+        if (! is_string($raw)) {
             return [null, false];
         }
 
@@ -138,20 +154,6 @@ final readonly class ListCommunityUsersAction
     }
 
     /**
-     * Код связи/роли из query-параметра (строка, trimmed, в нижнем регистре).
-     */
-    private static function buildCode(mixed $raw): ?string
-    {
-        if (!is_string($raw)) {
-            return null;
-        }
-
-        $code = mb_strtolower(trim($raw));
-
-        return $code === '' ? null : $code;
-    }
-
-    /**
      * roles=['teacher','student'] (или строка "teacher,student") → имена ролей.
      *
      * @return list<string>
@@ -162,7 +164,7 @@ final readonly class ListCommunityUsersAction
             $raw = explode(',', $raw);
         }
 
-        if (!is_array($raw)) {
+        if (! is_array($raw)) {
             return [];
         }
 

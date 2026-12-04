@@ -9,6 +9,7 @@ use App\Domain\Course\ValueObjects\LessonId as CourseLessonId;
 use App\Domain\Course\ValueObjects\UserId as CourseUserId;
 use App\Domain\Learn\Enums\LearnStatus;
 use App\Models\Learn as LearnModel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -17,37 +18,14 @@ use Illuminate\Support\Facades\Log;
  * ВАЖНО: шкалы разные!
  *  - Learn\Grade: 0..100
  *  - Course\CourseGrade: 0..1
- * Нормализация ровно здесь, на границе: наружу всегда 0..1.
+ * Оценка хранится в learn_grades.grade уже как доля 0..1, наружу отдаём 0..1.
  *
- * Обратная сторона (создание прохождений) работает с Learn-таблицей
- * напрямую, без Learn\Actions: чтобы AssignCourseAction не тянул за собой
- * SnapshotResolver, QuestionsBuilder и прочие зависимости старта урока.
- * Создаём именно «отложенное прохождение» (LearnStatus::Created), как
- * Learn::assign() — материал без даты.
+ * Прохождения курс не создаёт: назначение — только факт «курс выдан».
+ * Снятие удаляет лишь не начатые прохождения (status ∈ {created, scheduled},
+ * started_at IS NULL), начатые и сданные не трогаются.
  */
 final readonly class LearnAdapter implements LearnPortInterface
 {
-    public function enrollLesson(CourseUserId $studentId, CourseLessonId $lessonId): int
-    {
-        $existingId = $this->activeLearnId($studentId, $lessonId);
-
-        if ($existingId !== null) {
-            return $existingId;
-        }
-
-        $model = new LearnModel();
-        $model->user_id = $studentId->value;
-        $model->lesson_id = $lessonId->value;
-        $model->status = LearnStatus::Created->value;
-        $model->answers = [];
-        $model->questions = [];
-        $model->status_date = now();
-        $model->created_at = now();
-        $model->save();
-
-        return (int) $model->id;
-    }
-
     public function deleteUnstarted(CourseUserId $studentId, CourseLessonId $lessonId): bool
     {
         // Начатые (in_progress) и завершённые (done/graded) не трогаем:
@@ -70,7 +48,9 @@ final readonly class LearnAdapter implements LearnPortInterface
             ->where('lesson_id', $lessonId->value)
             ->where('status', LearnStatus::Graded->value)
             ->orderByDesc('complete_date')
-            ->value('score');
+            ->with('latestGrade')
+            ->first()
+            ?->latestGrade?->grade;
 
         return $grade === null ? null : $this->normalize((float) $grade);
     }
@@ -90,13 +70,17 @@ final readonly class LearnAdapter implements LearnPortInterface
             ->whereIn('lesson_id', $ids)
             ->where('status', LearnStatus::Graded->value)
             ->orderBy('complete_date')
-            ->get(['lesson_id', 'score']);
+            ->with('latestGrade')
+            ->get(['id', 'lesson_id', 'complete_date']);
 
         $result = array_fill_keys($ids, null);
 
         foreach ($rows as $row) {
+            if ($row->latestGrade?->grade === null) {
+                continue;
+            }
             $lessonId = (int) $row->lesson_id;
-            $result[$lessonId] = $this->normalize((float) $row->score);
+            $result[$lessonId] = $this->normalize((float) $row->latestGrade->grade);
         }
 
         return $result;
@@ -112,29 +96,16 @@ final readonly class LearnAdapter implements LearnPortInterface
     }
 
     /**
-     * 0..100 → 0..1 с защитой от мусора в БД.
+     * learn_grades.grade уже 0..1; защищаемся от мусора в БД.
      */
-    private function normalize(float $score): float
+    private function normalize(float $grade): float
     {
-        $normalized = $score / 100.0;
+        if ($grade < 0.0 || $grade > 1.0) {
+            Log::warning('Learn grade out of range', ['grade' => $grade]);
 
-        if ($normalized < 0.0 || $normalized > 1.0) {
-            Log::warning('Learn score out of range', ['score' => $score]);
-
-            return max(0.0, min(1.0, $normalized));
+            return max(0.0, min(1.0, $grade));
         }
 
-        return $normalized;
-    }
-
-    private function activeLearnId(CourseUserId $studentId, CourseLessonId $lessonId): ?int
-    {
-        $id = LearnModel::query()
-            ->where('user_id', $studentId->value)
-            ->where('lesson_id', $lessonId->value)
-            ->whereNotIn('status', [LearnStatus::Done->value, LearnStatus::Graded->value])
-            ->value('id');
-
-        return $id === null ? null : (int) $id;
+        return $grade;
     }
 }

@@ -43,7 +43,7 @@ return new class extends Migration
             // Кто выставил оценку. NULL — автоматическая оценка системой.
             $table->foreignId('graded_by')
                 ->nullable()
-                ->after('score')
+                ->after('started_at')
                 ->constrained('users')
                 ->nullOnDelete();
 

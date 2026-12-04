@@ -26,19 +26,9 @@ final class InMemoryLearnPort implements LearnPortInterface
     /** @var array<string, bool> "studentId:lessonId" => false (начатое не удаляется) */
     private array $started = [];
 
-    public int $enrollCalls = 0;
-
     public int $deleteUnstartedCalls = 0;
 
     private int $nextLearnId = 1;
-
-    public function enrollLesson(UserId $studentId, LessonId $lessonId): int
-    {
-        $this->enrollCalls++;
-        $key = $this->key($studentId, $lessonId);
-
-        return $this->enrolled[$key] ??= $this->nextLearnId++;
-    }
 
     public function deleteUnstarted(UserId $studentId, LessonId $lessonId): bool
     {
@@ -77,6 +67,15 @@ final class InMemoryLearnPort implements LearnPortInterface
     }
 
     // === Подготовка сцены в тестах ===
+
+    /**
+     * Засеять уже существующее прохождение (created/scheduled). Нужно, чтобы
+     * проверить снятие: удаляются только такие, «не начатые».
+     */
+    public function seedUnstarted(UserId $studentId, LessonId $lessonId): void
+    {
+        $this->enrolled[$this->key($studentId, $lessonId)] ??= $this->nextLearnId++;
+    }
 
     public function setGrade(UserId $studentId, LessonId $lessonId, float $grade): void
     {

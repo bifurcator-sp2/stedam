@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Log;
  * Инварианты (спека §7.8, §8.1):
  *   — в набор попадают ТОЛЬКО proc/test блоки;
  *   — index = позиция блока в allBlocksOrdered() + 1
- *     (та же нумерация, что и у AnswerImage::index);
+ *     (та же нумерация, что и у index ответа ученика);
  *   — сид = Seed::forTask(userId, learnId, blockIndex) — детерминизм по
  *     прохождению, повторный старт того же learnId даёт ту же серию.
  */
@@ -65,7 +65,7 @@ final readonly class EloquentLearnQuestionsBuilder implements LearnQuestionsBuil
                 continue; // статический блок — запечён в снапшоте
             }
 
-            // Нумерация 1-based, совпадает с AnswerImage::index.
+            // Нумерация 1-based, совпадает с index ответа ученика.
             $index      = $position + 1;
             $difficulty = (float) ($block->complexity ?? 0.5);
 

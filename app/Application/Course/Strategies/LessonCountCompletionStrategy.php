@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Application\Course\Strategies;
 
+use App\Application\Course\DTOs\LessonPreGrade;
+use App\Application\Course\DTOs\PreGradeEstimate;
 use App\Domain\Course\Entities\Course;
 use App\Domain\Course\ValueObjects\CourseCompletion;
 
@@ -15,6 +17,11 @@ use App\Domain\Course\ValueObjects\CourseCompletion;
  */
 final readonly class LessonCountCompletionStrategy implements CompletionStrategyInterface
 {
+    public function preGradeEstimate(LessonPreGrade $preGrade): PreGradeEstimate
+    {
+        return (new LessonPreGradeEstimator())->estimate($preGrade);
+    }
+
     public function completion(Course $course, array $gradedLessons): CourseCompletion
     {
         $graded = 0;

@@ -81,14 +81,13 @@ function lrgCourseWithLesson(User $owner, User $student, LessonModel $lesson): a
     return ['course' => $course, 'assignment' => $assignment, 'lesson' => $lesson];
 }
 
-function lrgLearn(User $student, LessonModel $lesson, LearnStatus $status, float $score = 0): LearnModel
+function lrgLearn(User $student, LessonModel $lesson, LearnStatus $status): LearnModel
 {
     return LearnModel::query()->create([
         'user_id' => $student->id,
         'lesson_id' => $lesson->id,
         'status' => $status->value,
         'status_date' => now(),
-        'score' => $score,
         'answers' => [],
         'questions' => [],
     ]);
@@ -123,7 +122,7 @@ it('пересчитывает прогресс курса после выста
     $lesson = lrgLesson($owner->id, 'Урок');
 
     $scene = lrgCourseWithLesson($owner, $student, $lesson);
-    $learn = lrgLearn($student, $lesson, LearnStatus::Graded, 100);
+    $learn = lrgLearn($student, $lesson, LearnStatus::Graded);
 
     // Learn отдаёт оценку в шкале 0..100 → адаптер нормализует в 0..1.
     $learnPort = new InMemoryLearnPort();
@@ -143,7 +142,7 @@ it('игнорирует статусы, кроме graded', function (LearnStat
     $lesson = lrgLesson($owner->id, 'Урок');
 
     $scene = lrgCourseWithLesson($owner, $student, $lesson);
-    $learn = lrgLearn($student, $lesson, $status, 100);
+    $learn = lrgLearn($student, $lesson, $status);
 
     $learnPort = new InMemoryLearnPort();
     $learnPort->setGrade(new CourseUserId($student->id), new \App\Domain\Course\ValueObjects\LessonId($lesson->id), 1.0);
@@ -165,7 +164,7 @@ it('не падает, если урок не входит ни в один ку
     $outside = lrgLesson($owner->id, 'Урок вне курса');
 
     lrgCourseWithLesson($owner, $student, $inCourse);
-    $learn = lrgLearn($student, $outside, LearnStatus::Graded, 100);
+    $learn = lrgLearn($student, $outside, LearnStatus::Graded);
 
     // Ровно тот случай, ради которого try/catch: оценка не должна ломаться.
     lrgListener(new InMemoryLearnPort())->handle(lrgEvent($learn, LearnStatus::Graded));
@@ -189,7 +188,7 @@ it('не трогает назначения других учеников', fun
         'grade' => 0,
     ]);
 
-    $learn = lrgLearn($studentA, $lesson, LearnStatus::Graded, 100);
+    $learn = lrgLearn($studentA, $lesson, LearnStatus::Graded);
 
     $learnPort = new InMemoryLearnPort();
     $learnPort->setGrade(new CourseUserId($studentA->id), new \App\Domain\Course\ValueObjects\LessonId($lesson->id), 1.0);

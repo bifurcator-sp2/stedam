@@ -7,6 +7,7 @@ use App\Models\Concerns\UsesTimestamptz;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Тонкая Eloquent-модель «Прохождение урока» (Infrastructure/Persistence).
@@ -26,9 +27,9 @@ class Learn extends Model
         'status_date',
         'schedule_date',
         'started_at',
-        'score',
         'graded_by',
         'answers',
+        'grader_comment',
         'questions',
         'complete_date',
         'archived_at',
@@ -40,8 +41,8 @@ class Learn extends Model
         // JSONB → array при чтении / обратно при записи.
         'answers'         => 'array',
         'questions'       => 'array',
-
-        'score'           => 'float',
+        // Штрихи-комментарии преподавателя к ответам ученика (JSONB).
+        'grader_comment'  => 'array',
 
         'status_date'     => 'datetime',
         'schedule_date'   => 'datetime',
@@ -77,6 +78,14 @@ class Learn extends Model
     }
 
     /**
+     * Профиль владельца прохождения (ФИО для поиска/вывода).
+     */
+    public function userData(): HasOne
+    {
+        return $this->hasOne(UserData::class, 'user_id', 'user_id');
+    }
+
+    /**
      * История смен статуса (аудит).
      */
     public function statuses(): HasMany
@@ -90,5 +99,15 @@ class Learn extends Model
     public function grades(): HasMany
     {
         return $this->hasMany(LearnGrade::class, 'learn_id');
+    }
+
+    /**
+     * Актуальная оценка прохождения: одна последняя строка learn_grades.
+     * Используется в листингах вместо удалённой колонки learns.score.
+     */
+    public function latestGrade(): HasOne
+    {
+        return $this->hasOne(LearnGrade::class, 'learn_id')
+            ->ofMany('id', 'MAX', 'latestGrade');
     }
 }

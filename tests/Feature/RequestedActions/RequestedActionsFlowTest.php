@@ -369,6 +369,33 @@ it('GET /api/request-action/form вместо формы отдаёт ошибк
         ->assertJsonPath('user', ['id' => $pair['teacher']->id, 'name' => $pair['teacher']->name]);
 });
 
+it('GET /api/request-action/form отдаёт ошибку, если уже есть активная заявка этого типа', function () {
+    $pair = pair();
+    $created = createAction($pair); // created — активный статус
+
+    Sanctum::actingAs($pair['student']);
+
+    $this->getJson('/api/request-action/form?action='.ALIAS.'&teacher_id='.$pair['teacher']->id)
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'REQUESTED_ACTION_ALREADY_EXISTS')
+        ->assertJsonPath(
+            'message',
+            'Вы уже отправили запрос на запись к преподавателю $user. Дождитесь ответа или отзовите его.',
+        )
+        ->assertJsonPath('user', ['id' => $pair['teacher']->id, 'name' => $pair['teacher']->name]);
+});
+
+it('GET /api/request-action/form не считает дубликатом терминальные заявки', function () {
+    $pair = pair();
+    $created = createAction($pair);
+    DB::table('requested_actions')->where('id', $created->id()->value)->update(['status' => 'rejected']);
+
+    Sanctum::actingAs($pair['student']);
+
+    $this->getJson('/api/request-action/form?action='.ALIAS.'&teacher_id='.$pair['teacher']->id)
+        ->assertOk();
+});
+
 it('store: уведомление о запросе уходит приёмщику в канал database', function () {
     Notification::fake();
     $pair = pair();

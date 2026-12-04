@@ -21,6 +21,10 @@ use App\Domain\Learn\Exceptions\LearnNotFound;
  * Если в запросе пришли «сырые» ответы — после смены статуса они пишутся
  * в learns.answers (как в LearnSaveAction), иначе остаются уже
  * автосохранённые ответы.
+ *
+ *
+ * контроллер по её id уводит клиента на /grade/{learn_id}
+ * (RedirectConflict, X-Redirect-To).
  */
 final readonly class MarkDoneAction
 {
@@ -67,6 +71,10 @@ final readonly class MarkDoneAction
         if ($data->answers !== []) {
             $this->answersWriter->replaceRawAnswers($learn->id(), $data->answers);
         }
+
+        // Строка оценки (learn_grades) заводится сразу: клиента уводим на
+        // /grade/{id} (RedirectConflict), а оценщик пишет в ту же строку.
+        $this->learns->ensureGradeRow($learn->id());
 
         $this->drainLearnEvents($learn);
 

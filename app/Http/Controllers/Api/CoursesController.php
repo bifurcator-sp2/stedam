@@ -20,6 +20,7 @@ use App\Application\Course\Ports\CourseAssignmentRepositoryInterface;
 use App\Application\Course\Ports\CourseRepositoryInterface;
 use App\Application\Course\Ports\LessonReaderInterface;
 use App\Domain\Course\Entities\Course;
+use App\Domain\Course\Entities\CourseAssignment;
 use App\Domain\Course\ValueObjects\CourseDescription;
 use App\Domain\Course\ValueObjects\CourseId;
 use App\Domain\Course\ValueObjects\CourseTitle;
@@ -28,12 +29,11 @@ use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
 use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
-use App\Http\Resources\CourseAssignmentResource;
 use App\Http\Resources\CourseResource;
 use App\Infrastructure\Course\Context\EloquentCourseContextResolver;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * HTTP-слой домена Courses. Контракт — docs/course-api-spec.md.
@@ -229,7 +229,26 @@ final readonly class CoursesController
     // Назначения
     // ------------------------------------------------------------------
 
-    public function assignments(int $courseId): AnonymousResourceCollection
+    /**
+     * GET /api/courses/{courseId}/assignments?search=&page=&per_page=
+     * — ученики, назначенные на курс, с поиском и пагинацией.
+     *
+     * Фронт:
+     *   await api.get(`/api/courses/${courseId}/assignments`,
+     *     { params: { search, page, per_page } })
+     *
+     * Права: автор курса ИЛИ роль с полным доступом (admin/methodologist/
+     * headteacher) — иначе 403 course_access_denied.
+     *
+     * Поиск и пагинация — как у GET /api/users (`CommunityController::users`):
+     *   - `search` пустой или < 3 символов — без поиска;
+     *   - `search` = число — поиск по id ученика;
+     *   - `search` строка ≥ 3 символов — вхождения по email и ФИО;
+     *   - `page`/`per_page` — simple-пагинация, `per_page` в 1..100.
+     * Ответ 200: `{ data: CourseAssignment[], meta: {...} }` (meta — как в
+     * GET /users), см. §1.3.
+     */
+    public function assignments(int $courseId, Request $request): JsonResponse
     {
         $viewer = $this->contextResolver->resolve();
         $course = $this->findCourseOrFail($courseId);
@@ -238,26 +257,110 @@ final readonly class CoursesController
             throw CourseAccessDenied::edit($courseId);
         }
 
-        return CourseAssignmentResource::collection(
-            $this->assignments->listByCourse(new CourseId($courseId)),
+        $page = max(1, $request->integer('page', 1));
+        $perPage = max(1, min($request->integer('per_page', 20), 100));
+
+        [$search, $searchById] = $this->buildSearch($request->query('search'));
+
+        $result = $this->assignments->paginateByCourse(
+            new CourseId($courseId),
+            $search,
+            $searchById,
+            $page,
+            $perPage,
         );
+
+        // Ученики страницы — одним запросом по всем student_id (см. usersById).
+        $users = $this->usersById(array_map(
+            static fn (CourseAssignment $assignment): int => $assignment->studentId()->value,
+            $result->items,
+        ));
+
+        $items = array_map(
+            fn (CourseAssignment $assignment): array => $this->assignmentResponse(
+                $assignment,
+                $users[$assignment->studentId()->value] ?? null,
+            ),
+            $result->items,
+        );
+
+        return response()->json([
+            'data' => $items,
+            'meta' => [
+                'current_page' => $result->page,
+                'per_page' => $result->perPage,
+                'has_more_pages' => $result->hasMorePages(),
+                'from' => $items === [] ? null : ($result->page - 1) * $result->perPage + 1,
+                'to' => $items === [] ? null : ($result->page - 1) * $result->perPage + count($items),
+            ],
+        ]);
     }
 
+    /**
+     * POST /api/courses/{courseId}/assignments — назначить курс группе учеников.
+     *
+     * Единственный сценарий — массовый, даже для одного ученика id приходит
+     * в массиве.
+     *
+     * Фронт:
+     *   await api.post(`/api/courses/${courseId}/assignments`,
+     *     { students: studentIds }) // studentIds: number[]
+     *
+     * Тело: { "students": [42, 43, 44] }
+     * Права: canAssign (роль ≥ teacher, курс виден) — иначе 403.
+     * Ответ 201: CourseAssignment[] (в порядке students). Ошибки:
+     * 422 — пустой students / неверный элемент; 404 course_not_found;
+     * 409 course_already_assigned — хотя бы одна пара (курс, ученик) уже
+     * есть (всё назначение откатывается атомарно).
+     *
+     * Назначение — только факт: прохождения уроков здесь НЕ создаются.
+     */
     public function assign(int $courseId, Request $request, AssignCourseAction $action): JsonResponse
     {
         $validated = $request->validate([
-            'student_id' => ['required', 'integer'],
+            'students' => ['required', 'array', 'min:1'],
+            'students.*' => ['required', 'integer', 'min:1', 'distinct'],
         ]);
 
-        $assignment = $action->execute(
+        $assignments = $action->execute(
             viewer: $this->contextResolver->resolve(),
             courseId: new CourseId($courseId),
-            studentId: new UserId((int) $validated['student_id']),
+            studentIds: array_map(
+                static fn (int $id): UserId => new UserId($id),
+                array_map('intval', $validated['students']),
+            ),
         );
 
-        return response()->json(new CourseAssignmentResource($assignment), 201);
+        $users = $this->usersById(array_map(
+            static fn (CourseAssignment $a): int => $a->studentId()->value,
+            $assignments,
+        ));
+
+        return response()->json([
+            'data' => array_map(
+                fn (CourseAssignment $assignment): array => $this->assignmentResponse(
+                    $assignment,
+                    $users[$assignment->studentId()->value] ?? null,
+                ),
+                $assignments,
+            ),
+        ], 201);
     }
 
+    /**
+     * DELETE /api/courses/{courseId}/assignments/{studentId} — снять назначение.
+     *
+     * Фронт:
+     *   await api.delete(`/api/courses/${courseId}/assignments/${studentId}`)
+     *
+     * {studentId} — id ученика, не id назначения (назначение однозначно
+     * определяется парой курс+ученик).
+     * Права: canAssign (как у assign) — иначе 403.
+     * Ответ 204: пустое тело. Ошибки: 404 course_not_found (курс или
+     * назначение не найдены).
+     *
+     * Снятие удаляет только НЕ начатые прохождения; начатые/сданные остаются.
+     */
     public function unassign(int $courseId, int $studentId, UnassignCourseAction $action): JsonResponse
     {
         $action->execute(
@@ -284,7 +387,9 @@ final readonly class CoursesController
             studentId: new UserId($studentId),
         );
 
-        return response()->json(new CourseAssignmentResource($assignment));
+        $user = $this->usersById([$studentId])[$studentId] ?? null;
+
+        return response()->json($this->assignmentResponse($assignment, $user));
     }
 
     /**
@@ -305,6 +410,91 @@ final readonly class CoursesController
     // ------------------------------------------------------------------
     // Внутреннее
     // ------------------------------------------------------------------
+
+    /**
+     * Разбор query-параметра `search` — ровно как в GET /users.
+     *
+     * Пустая строка или строка короче 3 символов — «поиска нет» (null).
+     * Число → поиск по id ученика. Строка ≥ 3 символов → вхождения по
+     * email/ФИО.
+     *
+     * @return array{0: ?string, 1: bool} [search, searchById]
+     */
+    private function buildSearch(mixed $raw): array
+    {
+        if (is_int($raw)) {
+            return [(string) max(0, $raw), true];
+        }
+
+        if (! is_string($raw)) {
+            return [null, false];
+        }
+
+        $search = trim($raw);
+        if ($search === '') {
+            return [null, false];
+        }
+
+        if (filter_var($search, FILTER_VALIDATE_INT) !== false) {
+            return [(string) (int) $search, true];
+        }
+
+        if (mb_strlen($search) < 3) {
+            return [null, false];
+        }
+
+        return [$search, false];
+    }
+
+    /**
+     * Элемент назначения: поля CourseAssignmentResource (§1.3) плюс `label`
+     * и расшифровка `user` (ФИО/email ученика — как в GET /users).
+     *
+     * @return array<string, mixed>
+     */
+    private function assignmentResponse(CourseAssignment $assignment, ?User $user = null): array
+    {
+        $studentId = $assignment->studentId()->value;
+        $fullName = $user?->getFullName();
+
+        return [
+            'id' => $assignment->id()?->value,
+            'course_id' => $assignment->courseId()->value,
+            'student_id' => $studentId,
+            'label' => '$user',
+            'user' => [
+                'id' => $studentId,
+                'first_name' => $user?->userData?->first_name,
+                'last_name' => $user?->userData?->last_name,
+                'middle_name' => $user?->userData?->middle_name,
+                'full_name' => $fullName,
+                'email' => $user?->email,
+            ],
+            'assigned_by' => $assignment->assignedBy()->value,
+            'completion' => $assignment->completion()->value,
+            'grade' => $assignment->grade()->value,
+            'created_at' => $assignment->createdAt()->format(DATE_ATOM),
+        ];
+    }
+
+    /**
+     * Ученики по их id, проиндексированные по id.
+     *
+     * Один запрос по всем student_id (без N+1). ФИО — из профиля (user_data),
+     * иначе короткое users.name.
+     *
+     * @param list<int> $ids
+     * @return array<int, User>
+     */
+    private function usersById(array $ids): array
+    {
+        return User::query()
+            ->with('userData')
+            ->whereIn('id', array_values(array_unique($ids)))
+            ->get()
+            ->keyBy('id')
+            ->all();
+    }
 
     private function findCourseOrFail(int $courseId): Course
     {

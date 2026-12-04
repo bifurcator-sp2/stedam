@@ -14,9 +14,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * pre_grade/pre_grade_confidence — предварительная оценка и её уверенность,
  * grade — итоговая оценка преподавателя. Значения в (0..1) или NULL.
  * pre_grade_coverage — полнота ответа; pre_grade_info — служебные данные
- * проверки (JSON); pre_grade_cost/time/memory — затраты на проверку.
+ * проверки (JSON); pre_grade_estimate — посчитанная методика
+ * (LessonPreGradeEstimator, та же форма, что у /courses/pre-grade-estimate);
+ * pre_grade_cost/time/memory — затраты на проверку.
  * pre_grade_worker/pre_grade_lease_until — аренда строки воркером:
  * кто взял pre_grading и до какого момента аренда считается живой.
+ * grade_info — JSONB: оценки преподавателя по каждому заданию урока
+ * (приходит отдельным ключом POST /learns/{learn}/grade).
+ * Штрихи-комментарии преподавателя живут в learns.grader_comment.
  */
 class LearnGrade extends Model
 {
@@ -29,6 +34,7 @@ class LearnGrade extends Model
         'pre_grade_confidence',
         'pre_grade_coverage',
         'pre_grade_info',
+        'pre_grade_estimate',
         'pre_grade_cost',
         'pre_grade_time',
         'pre_grade_memory',
@@ -36,7 +42,7 @@ class LearnGrade extends Model
         'pre_grade_lease_until',
         'grade',
         'grader_user_id',
-        'grader_comment',
+        'grade_info',
         'error',
     ];
 
@@ -56,12 +62,14 @@ class LearnGrade extends Model
         'pre_grade_confidence' => 'float',
         'pre_grade_coverage'   => 'float',
         'pre_grade_info'       => 'array',
+        'pre_grade_estimate'   => 'array',
         'pre_grade_cost'       => 'float',
         'pre_grade_time'       => 'float',
         'pre_grade_memory'      => 'float',
         'pre_grade_lease_until' => 'datetime',
         'grade'                => 'float',
         'grader_user_id'       => 'integer',
+        'grade_info'           => 'array',
     ];
 
     // ==================== Связи ====================

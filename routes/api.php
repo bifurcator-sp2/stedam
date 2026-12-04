@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\ImpersonationController;
 use App\Http\Controllers\Api\LearnController;
 use App\Http\Controllers\Api\LessonController;
 use App\Http\Controllers\Api\NotificationsController;
+use App\Http\Controllers\Api\PreGradeEstimationController;
 use App\Http\Controllers\Api\PushSubscriptionsController;
 use App\Http\Controllers\Api\RequestedActionsController;
 use App\Http\Controllers\Api\ResolversController;
@@ -183,19 +184,21 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/learn/snapshot/{learn}', [LearnController::class, 'snapshot'])->whereNumber('learn');
     Route::post('/learns/{learn}/done', [LearnController::class, 'markDone'])->whereNumber('learn');
 
-    Route::get('/learn/answers/upload-config', [LearnController::class, 'answerUploadConfig']);
-
     // Прохождения: чтение и действия (контекстные).
     Route::get('/teacher/learns', [LearnController::class, 'teacherLearns']);
+
     Route::get('/teacher/students', [LearnController::class, 'teacherStudents']);
     Route::get('/parent/children', [LearnController::class, 'parentChildren']);
     Route::get('/parent/learns', [LearnController::class, 'parentLearns']);
     Route::post('/learns/schedule', [LearnController::class, 'schedule']);
     Route::get('/learns/{learn}', [LearnController::class, 'show'])->whereNumber('learn');
-    Route::patch('/learns/{learn}/answers', [LearnController::class, 'saveAnswers'])->whereNumber('learn');
 
     Route::post('/learns/{learn}/grade', [LearnController::class, 'grade'])->whereNumber('learn');
+    Route::post('/learns/{learn}/save-comments', [LearnController::class, 'save_comments'])->whereNumber('learn');
     Route::post('/learns/{learn}/cancel', [LearnController::class, 'cancel'])->whereNumber('learn');
+    // Предварительная (средневзвешенная) оценка по pre-grade данным —
+    // только вычисления, без БД. Статический путь обязан идти до {courseId}.
+    Route::post('/pre-grade-estimate', PreGradeEstimationController::class);
 
     // 2. Статический POST (не конфликтует по методу, но пусть будет рядом)
     Route::post('/lessons/make', [LessonController::class, 'make']);
@@ -303,6 +306,8 @@ Route::middleware('auth:sanctum')->prefix('admin/impersonate')->group(function (
 // --- Курсы (контракт: docs/course-api-spec.md) ---
 Route::middleware('auth:sanctum')->prefix('courses')->group(function () {
     $c = CoursesController::class;
+
+
 
     // Курс
     Route::get('/', [$c, 'index']);

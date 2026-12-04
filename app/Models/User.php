@@ -122,5 +122,13 @@ class User extends Authenticatable implements FilamentUser
         return $this->hasMany(PushSubscription::class);
     }
 
+    public function token(): array
+    {
+        return [
+            'id'=>$this->id,
+            'name'=>$this->getFullName(),
+            'email'=>$this->email
+        ];
+    }
 
 }

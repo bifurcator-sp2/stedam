@@ -84,9 +84,9 @@ it('list returns only learns of visible users, newest first, paginated', functio
     $page = $action(new UserId(1), LearnListFilter::default());
 
     expect($page->total)->toBe(2)
-        ->and(array_map(fn (Learn $l) => $l->id()->value, $page->items))
+        ->and(array_map(fn (\App\Models\Learn $l) => $l->id, $page->items))
         ->toBe([$mine2->id()->value, $mine1->id()->value]) // newest first
-        ->and(array_map(fn (Learn $l) => $l->id()->value, $page->items))
+        ->and(array_map(fn (\App\Models\Learn $l) => $l->id, $page->items))
         ->not->toContain($stranger->id()->value);
 });
 

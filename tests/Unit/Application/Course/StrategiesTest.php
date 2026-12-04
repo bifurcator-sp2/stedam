@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Application\Course\DTOs\LessonPreGrade;
+use App\Application\Course\DTOs\PreGradedAssignment;
 use App\Application\Course\Strategies\AverageLessonGradesStrategy;
 use App\Application\Course\Strategies\LessonCountCompletionStrategy;
+use App\Application\Course\Strategies\LessonPreGradeEstimator;
 use App\Application\Course\Strategies\SequentialAdmissionStrategy;
 use App\Domain\Course\Entities\Course;
 use App\Domain\Course\Entities\CourseLesson;
@@ -221,5 +224,85 @@ describe('LessonCountCompletionStrategy', function () {
 
         expect($completion->value)->toBe(1.0)
             ->and($completion->isComplete())->toBeTrue();
+    });
+});
+
+describe('preGradeEstimate (методика GradeRender.vue)', function () {
+    it('считает средневзвешенную с весом = сложности, иначе 1', function () {
+        $strategy = new LessonCountCompletionStrategy();
+
+        $estimate = $strategy->preGradeEstimate(new LessonPreGrade([
+            new PreGradedAssignment(order: 1, score: 1.0, confidence: 0.8, complexity: 3),
+            new PreGradedAssignment(order: 2, score: 0.5, confidence: 0.6, complexity: 1),
+            new PreGradedAssignment(order: 3, score: 0.0, confidence: 0.4, complexity: null),
+        ]));
+
+        // (1.0*3 + 0.5*1 + 0.0*1) / 5 = 0.7; уверенность (0.8*3 + 0.6 + 0.4)/5 = 0.68
+        expect($estimate->score)->toBe(0.7)
+            ->and($estimate->confidence)->toBe(0.68)
+            ->and($estimate->totalWeight)->toBe(5.0)
+            ->and($estimate->rows)->toHaveCount(3)
+            ->and($estimate->rows[0]['share'])->toBe(0.6)
+            ->and($estimate->rows[2]['weight'])->toBe(1.0);
+    });
+
+    it('игнорирует задания с ошибкой проверки (score = null)', function () {
+        $strategy = new LessonCountCompletionStrategy();
+
+        $estimate = $strategy->preGradeEstimate(LessonPreGrade::fromArray([
+            ['order' => 1, 'score' => 0.5, 'confidence' => 0.9, 'complexity' => 2],
+            ['order' => 2, 'score' => null, 'confidence' => null, 'comment' => '', 'error' => 'x'],
+        ]));
+
+        expect($estimate->score)->toBe(0.5)
+            ->and($estimate->totalWeight)->toBe(2.0)
+            ->and($estimate->rows)->toHaveCount(1);
+    });
+
+    it('приводит итог к диапазону записи learn_grades (0..1]', function () {
+        $strategy = new LessonCountCompletionStrategy();
+
+        // Все оценки 0 → средневзвешенная 0.0, но в БД должен уйти > 0.
+        $zero = $strategy->preGradeEstimate(new LessonPreGrade([
+            new PreGradedAssignment(order: 1, score: 0.0, confidence: 0.0, complexity: 1),
+        ]));
+
+        expect($zero->score)->toBe(0.01)
+            ->and($zero->confidence)->toBe(0.01);
+
+        // Оценка ровно 1.0 допустима (CHECK: 0 < x <= 1).
+        $full = $strategy->preGradeEstimate(new LessonPreGrade([
+            new PreGradedAssignment(order: 1, score: 1.0, confidence: 1.0, complexity: 2),
+        ]));
+
+        expect($full->score)->toBe(1.0)
+            ->and($full->confidence)->toBe(1.0);
+    });
+
+    it('возвращает null без учтённых заданий', function () {
+        $strategy = new LessonCountCompletionStrategy();
+
+        $estimate = $strategy->preGradeEstimate(new LessonPreGrade([]));
+
+        expect($estimate->score)->toBeNull()
+            ->and($estimate->confidence)->toBeNull()
+            ->and($estimate->rows)->toBe([]);
+    });
+
+    it('строит строки таблицы как GradeRender.vue', function () {
+        $estimate = (new LessonPreGradeEstimator())->estimate(LessonPreGrade::fromArray([
+            ['order' => 7, 'score' => 0.75, 'confidence' => 0.5, 'comment' => 'ок', 'complexity' => 2],
+        ]));
+
+        expect($estimate->rows[0])->toMatchArray([
+            'order'      => 7,
+            'complexity' => 2.0,
+            'weight'     => 2.0,
+            'score'      => 0.75,
+            'contribution' => 1.5,
+            'share'      => 1.0,
+            'confidence' => 0.5,
+            'comment'    => 'ок',
+        ]);
     });
 });

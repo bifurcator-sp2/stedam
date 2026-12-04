@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Schema;
  *   [{ index, question, answer, solution, topic, difficulty, seed }, ...]
  *
  * index — позиция генеративного блока в allBlocksOrdered() + 1,
- * та же семантика, что и у answers[].index (AnswerImage::index).
+ * та же семантика, что и у answers[].index.
  *
  * В questions попадают ТОЛЬКО генеративные блоки: статические блоки
  * и содержимое урока живут в снапшоте. NULL — для записей до генерации

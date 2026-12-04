@@ -6,11 +6,11 @@ namespace App\Infrastructure\Community\Persistence;
 
 use App\Application\Community\DTOs\UserListFilter;
 use App\Application\Community\Ports\RelationsQueryInterface;
-use App\Application\Direction;
 use App\Application\Shared\Pagination\PaginatedResult;
-use App\Domain\Community\ValueObjects\RelationType;
+use App\Domain\Community\ValueObjects\RelationView;
 use App\Domain\Community\ValueObjects\UserSummary;
 use App\Infrastructure\Persistence\Queries\ActiveUserRelation;
+use App\Models\CourseAssignment;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -18,47 +18,53 @@ use Illuminate\Support\Facades\DB;
 /**
  * Чтение агрегатов графа user_relations на PostgreSQL.
  *
- * Оба направления сводятся к одному запросу с GROUP BY relation:
- * индекс user_relations_parent_relation_idx / user_relations_child_relation_idx
- * покрывает выборку, агрегат считается без чтения строк целиком.
+ * Выборка по каждому взгляду опирается на индекс
+ * user_relations_parent_relation_idx / user_relations_child_relation_idx;
+ * роль человека на другом конце ребра проверяется подзапросом IN по
+ * model_has_roles, поэтому дубли строк не появляются.
  *
  * Активность связи — общий скауп ActiveUserRelation: счётчики в профиле
  * совпадают со scope прохождений и контекстом курсов.
  */
 final readonly class EloquentRelationsQuery implements RelationsQueryInterface
 {
-    public function countsByType(int $userId, Direction $direction): array
+    /**
+     * @param list<string> $viewerRoles
+     */
+    public function countsByView(int $userId, array $viewerRoles): array
     {
-        $rows = $this->active($userId, $direction)
-            ->select('relation', DB::raw('count(*) as aggregate'))
-            ->groupBy('relation')
-            ->pluck('aggregate', 'relation');
-
         $counts = [];
-        foreach ($rows as $relation => $aggregate) {
-            $counts[(string) $relation] = (int) $aggregate;
+
+        foreach (RelationView::ordered() as $view) {
+            $counts[$view->value] = in_array($view->viewerRole(), $viewerRoles, true)
+                ? $this->edges($userId, $view)->count()
+                : 0;
         }
 
         return $counts;
     }
 
-    public function hasType(int $userId, RelationType $type, Direction $direction): bool
-    {
-        return $this->active($userId, $direction)
-            ->where('relation', $type->value)
-            ->exists();
-    }
-
     /**
-     * Действующие связи пользователя в заданном направлении.
+     * Действующие рёбра текущего пользователя, подходящие под взгляд:
+     * моя сторона участия, тип связи и роль человека на другом конце
+     * (чтобы, например, «мои ученики» не включали людей без роли ученика).
+     *
+     * Моя сторона при outgoing — parent_user_id, при incoming — child_user_id;
+     * другой конец ребра — наоборот.
      */
-    private function active(int $userId, Direction $direction): Builder
+    private function edges(int $userId, RelationView $view): Builder
     {
-        $column = $direction->isOutgoing() ? 'parent_user_id' : 'child_user_id';
+        $outgoing = $view->direction()->isOutgoing();
+        $selfColumn = $outgoing ? 'parent_user_id' : 'child_user_id';
+        $otherColumn = $outgoing ? 'child_user_id' : 'parent_user_id';
 
-        return ActiveUserRelation::apply(
-            DB::table('user_relations')->where($column, $userId),
-        );
+        $edges = ActiveUserRelation::apply(
+            DB::table('user_relations')->where($selfColumn, $userId),
+        )->where('relation', $view->relation()->value);
+
+        $this->whereRole($edges, $otherColumn, $view->counterpartRole());
+
+        return $edges;
     }
 
     /**
@@ -68,34 +74,32 @@ final readonly class EloquentRelationsQuery implements RelationsQueryInterface
      * фильтруются по индексам parent_user_id/child_user_id + relation,
      * а дедупликация и пагинация — по users.
      *
-     * Если relation и counterpart_role заданы парой — выборка берётся из
-     * людей на другом конце действующих связей этого типа; иначе читаются
-     * пользователи напрямую (с фильтрами search/roles).
+     * Если задан взгляд relation — выборка берётся из людей на другом конце
+     * действующих связей этого взгляда; иначе читаются пользователи
+     * напрямую (с фильтрами search/roles). Взгляд без роли участия у
+     * текущего пользователя всегда даёт пустой список.
+     *
+     * @param list<string> $viewerRoles
      */
-    public function paginateCounterparts(int $userId, UserListFilter $filter, int $page, int $perPage): PaginatedResult
+    public function paginateCounterparts(int $userId, array $viewerRoles, UserListFilter $filter, int $page, int $perPage): PaginatedResult
     {
         $perPage = max(1, min($perPage, 100));
         $page = max(1, $page);
+
+        if ($filter->relation !== null && ! in_array($filter->relation->viewerRole(), $viewerRoles, true)) {
+            return new PaginatedResult([], 0, $page, $perPage);
+        }
 
         $query = User::query()
             ->with(['userData.country'])
             // Администраторы в списки пользователей не попадают.
             ->whereDoesntHave('roles', fn ($q) => $q->where('name', 'admin'));
 
-        if ($filter->usesRelations()) {
-            [$selfColumn, $otherColumn] = $filter->direction->isOutgoing()
-                ? ['parent_user_id', 'child_user_id']
-                : ['child_user_id', 'parent_user_id'];
+        if ($filter->relation !== null) {
+            $view = $filter->relation;
+            $otherColumn = $view->direction()->isOutgoing() ? 'child_user_id' : 'parent_user_id';
 
-            $edges = ActiveUserRelation::apply(
-                DB::table('user_relations')->where($selfColumn, $userId),
-            )
-                ->where('relation', $filter->relation)
-                ->select($otherColumn);
-
-            $this->whereRole($edges, $otherColumn, (string) $filter->counterpartRole);
-
-            $query->whereIn('users.id', $edges);
+            $query->whereIn('users.id', $this->edges($userId, $view)->select($otherColumn));
         }
 
         $this->applySearch($query, $filter);
@@ -103,6 +107,13 @@ final readonly class EloquentRelationsQuery implements RelationsQueryInterface
         // Человек должен обладать ВСЕМИ указанными ролями.
         foreach ($filter->roleNames as $roleName) {
             $query->whereHas('roles', fn ($q) => $q->where('name', $roleName));
+        }
+
+        // Уже назначенные на курс исключаются (выбор учеников к назначению).
+        if ($filter->assignForCourseId !== null) {
+            $query->whereNotIn('users.id', CourseAssignment::query()
+                ->where('course_id', $filter->assignForCourseId)
+                ->select('student_id'));
         }
 
         $rows = $query->orderByDesc('users.id')->forPage($page, $perPage + 1)->get();
@@ -120,9 +131,8 @@ final readonly class EloquentRelationsQuery implements RelationsQueryInterface
     }
 
     /**
-     * Роль человека на другом конце ребра проверяется через его Spatie-роли:
-     * `relation` задаёт, кто с какой стороны, а `counterpart_role` — кем
-     * должен быть человек в users.roles.
+     * Роль участника ребра проверяется через его Spatie-роли (model_has_roles
+     * без фильтра по guard/team): роль должна быть у человека в users.roles.
      */
     private function whereRole(Builder $edges, string $otherColumn, string $roleName): void
     {

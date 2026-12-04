@@ -13,7 +13,7 @@ use App\Domain\Learn\ValueObjects\LessonId;
  *
  * Возвращает LearnQuestions, где index каждого QuestionItem равен
  * позиции блока в allBlocksOrdered() + 1 — та же семантика, что и
- * у AnswerImage::index (см. спеку §8.1).
+ * у index ответа ученика (см. спеку §8.1).
  *
  * В набор попадают ТОЛЬКО генеративные (proc/test) блоки:
  * статические блоки запечены в снапшоте урока и в learn не дублируются.

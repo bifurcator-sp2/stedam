@@ -340,21 +340,25 @@
 | `CourseAssignment::assign(CourseId, UserId $studentId, UserId $assignedBy, now)` | новая связь (`completion=0`, `grade=0`) |
 | `recalculate(CourseCompletion, CourseGrade, now)` | пересчёт обеих величин |
 
-### 6.4. Пакетное создание прохождений
+### 6.4. Прохождения при назначении НЕ создаются
 
-> Реализация — слушатель доменного события `CourseAssignmentCreated` (§12.2).
-> Домен курса про `Learn` не знает.
+> Изменение логики: назначение курса больше **не** создаёт и не шедулит
+> прохождения уроков. Домен курса про `Learn` не знает.
 
-При создании назначения:
+`CourseAssignment` — это только факт «курс выдан ученику»:
 
-1. обход `Course::flatLessons()` в плоском порядке;
-2. для **каждого** урока — `EnrollLessonPort::enroll(..., scheduleDate: null)`
-   (реализация — `ScheduleLearnAction` контекста Learn) → прохождение
-   `created`;
-3. **первый урок** курса сразу `schedule_date = now` → `scheduled`;
-4. остальные уроки открываются автоматически по мере оценки предыдущих (§9).
+1. сохраняется строка назначения (`course_assignments`);
+2. **никаких** прохождений (`learns`) не создаётся;
+3. **никакой** шедулинг (`schedule_date`) не выполняется;
+4. доменное событие `CourseAssignmentCreated` **не** публикуется —
+   слушателя `EnrollOnAssignmentCreated` и порта `enrollLesson` больше нет.
 
-Если у ученика уже есть активное прохождение урока — оно переиспользуется.
+Прохождения начинаются в контексте Learn самостоятельно. Курс не «заводит»
+уроки за ученика и не проставляет первому уроку `schedule_date = now`.
+
+Следствие: правила §9 (открытие следующего урока после оценки) и §9.1
+(база для `schedule_date`) описывают механизм Learn; со стороны курса
+первый урок больше не планируется при назначении.
 
 ### 6.5. Снятие назначения
 
@@ -526,8 +530,8 @@ final readonly class CourseAccessRule
    - `in_progress`/`done`/`graded` — ничего не делаем (не откатываем).
 6. Пересчитываем `grade` и `completion` назначения (§7).
 
-**Первый урок курса не шедулится этим механизмом** — он получает
-`schedule_date = now` в момент назначения (§6.4).
+**Первый урок курса не шедулится этим механизмом.** При назначении курса
+со стороны курса прохождений и дат больше не создаётся (§6.4).
 
 `time_gap` применяется к планируемому уроку: берётся из связи `L_next`
 («время до него»). Для перехода **между темами** — `time_gap` первого урока
@@ -537,8 +541,9 @@ final readonly class CourseAccessRule
 
 **Проблема:** в Learn `created` — статус **без даты**, VO `ScheduleDate` не
 nullable (`app/Domain/Learn/ValueObjects/ScheduleDate.php`, принимает только
-корректную дату). При назначении курса (§6.4) все уроки кроме первого
-создаются как `created` — даты у них нет и не появится до раскрытия.
+корректную дату). При назначении курса (§6.4) прохождения **не создаются
+вовсе**, поэтому `scheduled` возникает только изнутри Learn (или этим
+слушателем при оценке предыдущего урока).
 
 Значит, при оценке урока `L_k` база для `L_next` зависит от того, каким был
 `L_k`:
@@ -664,16 +669,16 @@ Learn-Actions переходят на `$this->drainLearnEvents($learn)`. Ауд�
   курсу ученика.
 
 
-### 12.2. Слушатель создания назначения
+### 12.2. Создание назначения — без прохождений
 
-`App\Listeners\Course\EnrollOnAssignmentCreated` — подписка на доменное
-событие `CourseAssignmentCreated`, которое публикует `AssignCourseAction`
-после успешного `save`. Алгоритм — §6.4.
+`AssignCourseAction` **не** публикует доменных событий и **не** обращается к
+Learn: назначение — это только строка в `course_assignments` (§6.4).
 
-Каждый урок проходит через
-`EnrollLessonPort::enroll(studentId, lessonId, scheduleDate: ?)`.
-Реализация — `App\Infrastructure\Course\LearnEnrollAdapter` поверх
-`ScheduleLearnAction`.
+Слушатель `EnrollOnAssignmentCreated`, событие `CourseAssignmentCreated` и
+порт `EnrollLessonPort::enroll()` **удалены**: прохождения (`learns`) при
+назначении не создаются и не шедулятся. Назначение поддерживает массовый
+сценарий — список `students` в одной транзакции (§12.1, `docs/course-api-spec.md`
+§2.8.2).
 
 ### 12.3. Слушатель снятия назначения
 
@@ -682,23 +687,20 @@ Learn-Actions переходят на `$this->drainLearnEvents($learn)`. Ауд�
 
 ### 12.4. Порты интеграции с Learn
 
-```php
-interface EnrollLessonPort
-{
-    public function enroll(UserId $studentId, LessonId $lessonId, ?ScheduleDate $scheduleDate): void;
-    public function unenrollIfNotStarted(UserId $studentId, LessonId $lessonId): bool;
-}
+Назначение курса Learn не касается. Из курса в Learn остаются только:
 
-interface LearnStatePort
+```php
+interface LearnPortInterface
 {
-    public function grade(UserId $studentId, LessonId $lessonId): ?float;          // 0..1 или null
-    public function scheduleDate(UserId $studentId, LessonId $lessonId): ?DateTimeImmutable;
-    public function existsActive(UserId $studentId, LessonId $lessonId): bool;
+    public function deleteUnstarted(UserId $studentId, LessonId $lessonId): void; // снятие назначения
+    public function gradeOf(UserId $studentId, LessonId $lessonId): ?float;       // 0..1 или null
+    public function gradesOf(UserId $studentId, array $lessonIds): array;         // lessonId => ?float
+    public function isGraded(UserId $studentId, LessonId $lessonId): bool;
 }
 ```
 
-`unenrollIfNotStarted` требует нового метода Learn-порта
-`LearnRepositoryInterface::deleteUnstarted(UserId, LessonId): bool` (§17).
+Порта для создания/шедулинга прохождений (`EnrollLessonPort`/`enroll`) больше
+нет. Реализация — `App\Infrastructure\Course\Adapters\LearnAdapter`.
 
 ### 12.5. Порт чтения уроков
 
@@ -1125,9 +1127,8 @@ return [
 $this->app->bind(CourseRepositoryInterface::class, EloquentCourseRepository::class);
 $this->app->bind(CourseAssignmentRepositoryInterface::class, EloquentCourseAssignmentRepository::class);
 $this->app->bind(CourseContextResolverInterface::class, EloquentCourseContextResolver::class);
-$this->app->bind(LessonInfoPort::class, EloquentLessonInfoAdapter::class);
-$this->app->bind(EnrollLessonPort::class, LearnEnrollAdapter::class);
-$this->app->bind(LearnStatePort::class, EloquentLearnStateAdapter::class);
+$this->app->bind(LessonReaderInterface::class, LessonReaderAdapter::class);
+$this->app->bind(LearnPortInterface::class, LearnAdapter::class);
 
 $this->app->bind(GradeStrategyInterface::class,
     fn () => $this->app->make((string) config('course.strategies.grade')));
@@ -1520,8 +1521,8 @@ HTTP-коды и машиночитаемые `code` — в §13.1.2. Applicatio
       восстанови» для тем/уроков внутри транзакции),
       `EloquentCourseAssignmentRepository`, `LearnAdapter`,
       `LessonReaderAdapter`,
-      `EnrollOnAssignmentCreated`, `UnenrollOnAssignmentRemoved`,
-      `RecalculateOnCourseChanged` (все `ShouldQueueAfterCommit`).
+      `UnenrollOnAssignmentRemoved`, `RecalculateOnCourseChanged`,
+      `RecalculateOnLessonGraded` (все `ShouldQueueAfterCommit`).
 - [x] Биндинги + `config/course.php` + `CourseServiceProvider`
       (зарегистрирован в `bootstrap/providers.php`).
 
@@ -1533,23 +1534,21 @@ HTTP-коды и машиночитаемые `code` — в §13.1.2. Applicatio
 > - `lesson_taxonomy` — таблица-pivot, не `lesson_taxonomies`.
 > - Шкала Learn — 0..100, шкала курсов — 0..1. Нормализация только
 >   на границе `LearnAdapter`. Сложность урока в БД уже 0..1.
-> - `LearnAdapter::enrollLesson` создаёт `created`-прохождение напрямую
->   через модель, минуя `StartLearnAction` (иначе — SnapshotResolver,
->   QuestionsBuilder и прочий старт урока).
 - [x] События и публикация. Actions больше не ходят в Learn напрямую —
       они публикуют доменные события, слушатели делают побочные эффекты:
 
       | Action | Событие | Слушатель |
       |---|---|---|
-      | `AssignCourseAction` | `CourseAssignmentCreated` | `EnrollOnAssignmentCreated` |
+      | `AssignCourseAction` | — (назначение — только факт, §6.4) | — |
       | `UnassignCourseAction` | `CourseAssignmentRemoved` | `UnenrollOnAssignmentRemoved` |
       | `EditCourseHeaderAction` (при передаче `themes`) | `CourseChanged` | `RecalculateOnCourseChanged` |
       | `DeleteCourseAction` | через `UnassignCourseAction` | — |
 
-      **Три события были пустыми файлами** (MCP-сбой при создании):
-      `CourseAssignmentCreated`, `CourseAssignmentRemoved`, `CourseChanged` —
-      пересозданы. Без них подписка в `CourseServiceProvider::boot()`
-      молча не срабатывала.
+      **События были пустыми файлами** (MCP-сбой при создании):
+      `CourseAssignmentRemoved`, `CourseChanged` — пересозданы. Без них
+      подписка в `CourseServiceProvider::boot()` молча не срабатывала.
+      `CourseAssignmentCreated` и слушатель `EnrollOnAssignmentCreated`
+      удалены: назначение не создаёт прохождений (§6.4).
 
 > **Почему `EditCourseHeaderAction` без `CourseChanged`:** completion —
 > доля пройденных уроков, grade — среднее по урокам. Шапка их не меняет.
@@ -1715,7 +1714,7 @@ CourseTitle, CourseDescription, Locale, NextLessonThreshold, TimeGap,
 CourseGrade, CourseCompletion, LessonTypeId}` → `Enums/` (если нужны) →
 `Entities/{Course, CourseTheme, CourseLesson, FlatLesson}` →
 `Entities/CourseAssignment` → `Exceptions/*` (§21) → `Events/CourseChanged`,
-`CourseAssignmentCreated`, `CourseAssignmentRemoved`.
+`CourseAssignmentRemoved`.
 Единственный источник значений — enum/VO; проверки в конструкторах.
 
 **Шаг 4. Application**
@@ -1724,8 +1723,8 @@ CourseGrade, CourseCompletion, LessonTypeId}` → `Enums/` (если нужны)
 
 **Шаг 5. Инфраструктура**
 Репозитории (`EloquentCourseRepository`, `EloquentCourseAssignmentRepository`),
-`EloquentCourseContextResolver`, `EloquentLessonInfoAdapter`,
-`EloquentLearnStateAdapter`, `LearnEnrollAdapter`, слушатели (§12.1–12.3).
+`EloquentCourseContextResolver`, `LessonReaderAdapter`, `LearnAdapter`,
+слушатели (§12.1–12.3).
 Биндинги + `config/course.php` (§16).
 
 **Шаг 6. Learn-интеграция**

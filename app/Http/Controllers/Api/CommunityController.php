@@ -22,13 +22,17 @@ final readonly class CommunityController
     /**
      * GET /api/my-relations
      *
-     * Список типов связей текущего пользователя с количеством
-     * действующих связей по каждому.
+     * Список разделов связей текущего пользователя (RelationView) с
+     * количеством людей в каждом. Значение `relation` строки подставляется
+     * в GET /users как есть.
      */
     public function myRelations(Request $request, GetRelationsTypesAction $action): JsonResponse
     {
+        $user = $request->user();
+
         $summaries = $action->execute(
-            new UserId((int) $request->user()->id),
+            new UserId((int) $user->id),
+            array_map('strval', $user->getRoleNames()->all()),
         );
 
         return response()->json([
@@ -40,21 +44,27 @@ final readonly class CommunityController
     }
 
     /**
-     * GET /api/users?search=&roles[]=&relation=&counterpart_role=&direction=&page=&per_page=
+     * GET /api/users?search=&roles[]=&relation=&assign_for_course_id=&page=&per_page=
      *
-     * Список пользователей. relation и counterpart_role работают парой —
-     * например его ученики: `?relation=teacher&counterpart_role=student`.
-     * roles[] требует наличия ВСЕХ перечисленных ролей и комбинируется со
-     * связью: `?relation=teacher&counterpart_role=student&roles[]=parent` —
+     * Список пользователей. `relation` — функциональный взгляд относительно
+     * текущего пользователя (RelationView): `?relation=studentsOfTeacher` —
+     * мои ученики. roles[] требует наличия ВСЕХ перечисленных ролей и
+     * комбинируется со связью: `?relation=studentsOfTeacher&roles[]=parent` —
      * мои ученики, которые при этом являются родителями.
+     *
+     * `assign_for_course_id` — валидный int > 0: из выдачи исключаются
+     * пользователи, уже назначенные на этот курс (выбор учеников к
+     * назначению). Невалидное значение игнорируется.
      */
     public function users(Request $request, ListCommunityUsersAction $action): JsonResponse
     {
+        $user = $request->user();
         $page = max(1, $request->integer('page', 1));
         $perPage = max(1, min($request->integer('per_page', 20), 100));
 
         $result = $action->paginate(
-            new UserId((int) $request->user()->id),
+            new UserId((int) $user->id),
+            array_map('strval', $user->getRoleNames()->all()),
             $request->query(),
             $page,
             $perPage,

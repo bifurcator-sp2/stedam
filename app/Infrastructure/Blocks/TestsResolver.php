@@ -8,8 +8,6 @@ use App\Domain\Learn\Exceptions\LearnNotFound;
 use App\Domain\Learn\ValueObjects\SnapshotHash;
 use App\Infrastructure\Grade\StrokesRender;
 use App\Models\LearnGrade;
-use Illuminate\Support\Facades\Storage;
-use RuntimeException;
 
 class TestsResolver
 {
@@ -26,15 +24,32 @@ class TestsResolver
         if ($learn === null) {
             throw new LearnNotFound("Learn {$grade->learn_id} not found");
         }
-        $hash = new SnapshotHash($learn->lesson_snapshot);
-        if ($hash->value === null) {
-            throw new RuntimeException("Learn {$grade->learn_id} has no snapshot");
+
+        return $this->resolveForLearn($learn);
+    }
+
+    /**
+     * Тот же пайплайн, что и в pregrade, но по Eloquent-модели прохождения:
+     * снапшот + тексты заданий (learns.questions) + ответы ученика
+     * (learns.answers) → задания, готовые к проверке.
+     *
+     * @param \App\Models\Learn $learn
+     * @return list<array<string, mixed>>
+     */
+    public function resolveForLearn(\App\Models\Learn $learn): array
+    {
+        // Без снапшота (старые/битые прохождения) заданий нет — это пустой набор,
+        // а не ошибка: метод используют и читающие эндпоинты, не только воркер.
+        $rawHash = (string) $learn->lesson_snapshot;
+        if (!preg_match('/^[a-f0-9]{64}$/', $rawHash)) {
+            return [];
         }
+        $hash = new SnapshotHash($rawHash);
         $snapshotJson = $this->snapshots->read($hash);
 
         //процедурные задания, если они есть в уроке
         //каждый из learn->questions имеет index = order блока + 1 (номер задания в уроке, 1-based)
-        $procedureTests = $grade->learn->questions;
+        $procedureTests = $learn->questions;
 
         // Один декод на весь пайплайн: дальше всё идёт по ссылке (&$snapshot),
         // без копий массива на каждом шаге — в долгоживущем воркере это
@@ -52,12 +67,15 @@ class TestsResolver
         //массив объектов с ответами ученика на все задания в уроке
         //естественный порядок ответов строго соответствует порядку блоков в уроке:
         //ответ на позиции i адресует блок с order = i.
-        //Берём сырой JSON из Eloquent-модели: whiteboard-блоки не содержат index,
-        //и доменный LearnAnswers (только {index, file}) их бы отбросил.
-        $studentAnswers = $grade->learn->getAttribute('answers');
+        //Берём сырой JSON из Eloquent-модели, чтобы не собирать доменный VO
+        //только ради чтения.
+        $studentAnswers = $learn->getAttribute('answers');
 
         $this->fillStudentAnswers($snapshot, $studentAnswers);
         unset($snapshotJson, $procedureTests, $studentAnswers);
+
+        // Задания без ответа получают пустую заготовку штрихов (не null).
+        self::fillEmptyStudentAnswers($snapshot);
 
         return self::extractTestsWithQuestionsEthalonsAndStudentAnswers($snapshot);
     }
@@ -119,16 +137,12 @@ class TestsResolver
      * Все задания, которые есть в снапшоте урока, заполняет ответами ученика
      * из $studentAnswers в строгом соответствии с их порядком.
      *
-     * $studentAnswers — массив learn->answers: JSON-блоки whiteboard либо
-     * [{index, file}] для ответов-картинок.
+     * $studentAnswers — массив learn->answers: JSON-блоки whiteboard.
      *
      * Ответы на ВСЕ задания (а не только на процедурные) идут в натуральном
      * порядке блоков: ответ на позиции i адресует блок с order = i. Это та же
-     * нумерация, что у вопросов (QuestionItem::index = order + 1) и у
-     * AnswerImage::index: элемент с явным index ставится в блок order = index - 1.
-     *
-     * Изображение читается с диска ответов (config('learn.answers.disk'))
-     * и кодируется в data URI, чтобы дальше уйти в нейросеть.
+     * нумерация, что у вопросов (QuestionItem::index = order + 1): элемент с
+     * явным index ставится в блок order = index - 1.
      *
      * Модифицирует переданный snapshot по ссылке (без копии массива).
      * */
@@ -142,8 +156,6 @@ class TestsResolver
             return;
         }
 
-        $disk = Storage::disk((string) config('learn.answers.disk', 's3_public'));
-
         // $byIndex — только ответы с явным index (позиция задания в уроке, 1-based)
         $byIndex = [];
         // $positional — ответы без index, в том порядке, в котором пришли (1-based)
@@ -153,15 +165,9 @@ class TestsResolver
                 continue;
             }
 
-            // answers может храниться и как [{index, file}], и как сырые блоки whiteboard
-            if (isset($answer['index'], $answer['file'])) {
-                $byIndex[(int) $answer['index']] = ['file' => (string) $answer['file'], 'strokes' => null];
-                continue;
-            }
-
             // Ответ на whiteboard хранится по-разному: блоком ({strokes: [...],
             // whiteboard_width, ...}), голым списком штрихов или одним штрихом.
-            $entry = ['file' => null, 'strokes' => self::normalizeStrokeSource($answer)];
+            $entry = ['strokes' => self::normalizeStrokeSource($answer)];
             if ($entry['strokes'] === null) {
                 continue;
             }
@@ -174,15 +180,16 @@ class TestsResolver
         }
 
         // Ответы без index (whiteboard-блоки) адресуют задания по их порядку:
-        // ответ на позиции i относится к i-му заданию урока. Задание — это блок
-        // с формулировкой (testLabel, его ставит процедурное задание) или
-        // процедурный блок (is_proc). Опираться на order/позицию среди ВСЕХ
-        // блоков нельзя: между заданиями стоят статические блоки, а у глобальных
-        // заданий из pivot order вообще равен 0, из-за чего позиционные ответы
-        // раньше уезжали в статические блоки 0..4 вместо заданий 20..24.
+        // ответ на позиции i относится к i-му заданию урока. Задание — это
+        // процедурный блок (is_proc) либо блок с формулировкой и эталоном
+        // (testLabel + ethalon). Опираться на порядок/позицию среди ВСЕХ
+        // блоков нельзя: между заданиями стоят статические блоки (теория с
+        // текстом, гляделки и т.п.), а у глобальных заданий из pivot order
+        // вообще равен 0, из-за чего позиционные ответы уезжали в статические
+        // блоки в начале урока вместо самих заданий.
         $taskPositions = [];
         foreach ($snapshot['blocks'] as $k => $block) {
-            if (!self::isLessonTask($block)) {
+            if (!self::isAnswerTarget($block)) {
                 continue;
             }
             $taskPositions[] = $k;
@@ -196,10 +203,12 @@ class TestsResolver
 
             $order = (int) ($block['order'] ?? $k);
             // Явный index адресует задание по order + 1 (его проставляет клиент),
-            // позиционный ответ — по порядку заданий в уроке.
+            // позиционный ответ — по порядку заданий в уроке. Сдвигаем курсор
+            // позиционных ответов на КАЖДОМ задании, даже если ответ на него
+            // пришёл явным index: иначе ответы «съезжают» на предыдущие блоки.
             $answer = $byIndex[$order + 1] ?? null;
-            if ($answer === null && ($taskPositions[$answerIndex] ?? null) === $k) {
-                $answer = $positional[$answerIndex] ?? null;
+            if (($taskPositions[$answerIndex] ?? null) === $k) {
+                $answer ??= $positional[$answerIndex] ?? null;
                 $answerIndex++;
             }
 
@@ -207,47 +216,56 @@ class TestsResolver
                 continue;
             }
 
-            if ($answer['strokes'] !== null) {
-                $source = $answer['strokes'];
-
-                $strokeBlocks = is_array($source['strokes'] ?? null) ? $source['strokes'] : [];
-
-                $width  = (int) ($source['whiteboard_width'] ?? 854);
-                $height = (int) ($source['whiteboard_height'] ?? 314);
-
-                $block['student_answer'] = [
-                    'strokeBlocks' => $strokeBlocks,
-                    'width'        => $width,
-                    'height'       => $height,
-                ];
-
-                $snapshot['blocks'][$k] = $block;
-                continue;
-            }
-
-            $file = $answer['file'];
-            if ($file === null || !$disk->exists($file)) {
-                continue;
-            }
-
-            $binary = $disk->get($file);
-            if ($binary === null || $binary === '') {
-                continue;
-            }
-
-            $mime = $disk->mimeType($file) ?: (str_ends_with(strtolower($file), '.webp') ? 'image/webp' : 'image/png');
-
-            $dataUri = 'data:' . $mime . ';base64,' . base64_encode($binary);
-            unset($binary);
-
-            $block['student_answer'] = [
-                'file'     => $file,
-                'mime'     => $mime,
-                'data_uri' => $dataUri,
-            ];
-
+            $block['student_answer'] = self::buildStrokeAnswer($answer['strokes']);
             $snapshot['blocks'][$k] = $block;
         }
+    }
+
+    /**
+     * Задания без ответа ученика заполняет пустой заготовкой штрихов —
+     * ровно в том же формате, что и реальный ответ:
+     * {strokeBlocks: [], width, height}. Так грейдер и фронт всегда видят
+     * одинаковую структуру ответа, а не null.
+     *
+     * Модифицирует переданный snapshot по ссылке (без копии массива).
+     * */
+    public static function fillEmptyStudentAnswers(&$snapshot): void
+    {
+        if (!is_array($snapshot) || !isset($snapshot['blocks']) || !is_array($snapshot['blocks'])) {
+            return;
+        }
+
+        foreach ($snapshot['blocks'] as $k => $block) {
+            if (!is_array($block) || !self::isAnswerTarget($block)) {
+                continue;
+            }
+
+            if (is_array($block['student_answer'] ?? null)) {
+                continue;
+            }
+
+            $block['student_answer'] = self::buildStrokeAnswer(null);
+            $snapshot['blocks'][$k] = $block;
+        }
+    }
+
+    /**
+     * Собирает student_answer в формате whiteboard-ответа.
+     *
+     * null — ответа ученика нет (пустые штрихи), иначе блок ответа
+     * {strokes, whiteboard_width, whiteboard_height}. В обоих случаях
+     * структура результата одинаковая.
+     *
+     * @param array<string, mixed>|null $source
+     * @return array{strokeBlocks: array<mixed>, width: int, height: int}
+     */
+    private static function buildStrokeAnswer(?array $source): array
+    {
+        return [
+            'strokeBlocks' => is_array($source['strokes'] ?? null) ? $source['strokes'] : [],
+            'width'        => (int) ($source['whiteboard_width'] ?? 854),
+            'height'       => (int) ($source['whiteboard_height'] ?? 314),
+        ];
     }
 
     /**
@@ -333,10 +351,8 @@ class TestsResolver
                 'complexity'     => (float) ($block['complexity'] ?? 0.0),
                 'task'           => self::extractText($block['settings'] ?? null),
                 'solution'       => $ethalon,
-                // Ответ ученика либо картинкой ({file, mime, data_uri}),
-                // либо штрихами ({strokeBlocks, width, height}). Отдаём
-                // структуру как есть: MLpregrader сам решает, рендерить ли
-                // штрихи или брать готовый data URI.
+                // Ответ ученика — штрихи ({strokeBlocks, width, height}).
+                // Отдаём структуру как есть: MLpregrader рендерит штрихи в PNG.
                 'student_answer' => is_array($studentAnswer) ? $studentAnswer : null,
             ];
         }
@@ -467,6 +483,34 @@ class TestsResolver
         }
 
         return self::extractText($block['settings'] ?? null) !== '';
+    }
+
+    /**
+     * Блок, которому может принадлежать ответ ученика: задание не может быть
+     * статическим. Это процедурное задание (is_proc) либо обычное задание
+     * (is_test) с формулировкой и эталоном. Текст в настройках сам по себе
+     * заданием не делает: теория/текстовые блоки тоже содержат текст, но
+     * ответа на них нет.
+     *
+     * @param mixed $block
+     */
+    private static function isAnswerTarget($block): bool
+    {
+        if (!is_array($block)) {
+            return false;
+        }
+
+        if (!empty($block['is_proc'])) {
+            return true;
+        }
+
+        if (empty($block['is_test'])) {
+            return false;
+        }
+
+        $settings = $block['settings'] ?? null;
+
+        return self::extractText($settings) !== '' && self::extractEthalon($settings) !== null;
     }
 
     /**

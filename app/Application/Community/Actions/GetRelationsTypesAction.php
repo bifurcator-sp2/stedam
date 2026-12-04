@@ -6,27 +6,21 @@ namespace App\Application\Community\Actions;
 
 use App\Application\Community\DTOs\RelationTypeSummary;
 use App\Application\Community\Ports\RelationsQueryInterface;
-use App\Application\Direction;
-use App\Domain\Community\ValueObjects\RelationType;
+use App\Domain\Community\ValueObjects\RelationView;
 use App\Domain\Community\ValueObjects\UserId;
 
 /**
- * Связи текущего пользователя в контексте участия — с обеих сторон ребра.
+ * Связи текущего пользователя по функциональным взглядам.
  *
  * GET my-relations → [ RelationTypeSummary, ... ]
  *
- * Связь направленная, поэтому по каждому типу отдаются ДВЕ строки участия:
- *   - outgoing (хозяин ребра, parent_user_id): «я — родитель / учитель»;
- *   - incoming (подчинённый, child_user_id):   «я — ребёнок / ученик».
- * Например, при ребре parent пользователь с одной стороны ребёнка — ребёнок,
- * с другой — родитель; в ответе оба взгляда с честными счётчиками.
+ * Одна строка на каждый RelationView: relation — значение для
+ * GET /users?relation=..., label — заголовок раздела, count — сколько
+ * человек в этом разделе (0, если у пользователя нет роли участия).
  *
- * Возвращаются ВСЕ типы в фиксированном порядке (RelationType::ordered()),
- * у каждой стороны — своя строка; отсутствующие связи — count = 0,
- * available = false: UI рисует полный профиль, а не только заполненные роли.
- *
- * Порт отдаёт только непустые типы; дополнение нулями — здесь, чтобы
- * инфраструктура не знала о полном перечне ролей.
+ * Возвращаются ВСЕ взгляды в фиксированном порядке (RelationView::ordered()),
+ * отсутствующие связи — count = 0, available = false: UI рисует полный
+ * профиль, а не только заполненные разделы.
  */
 final readonly class GetRelationsTypesAction
 {
@@ -35,40 +29,28 @@ final readonly class GetRelationsTypesAction
     ) {}
 
     /**
+     * @param list<string> $viewerRoles роли текущего пользователя (Spatie)
      * @return list<RelationTypeSummary>
      */
-    public function execute(UserId $userId): array
+    public function execute(UserId $userId, array $viewerRoles): array
     {
-        $outgoing = $this->relations->countsByType($userId->value, Direction::Outgoing);
-        $incoming = $this->relations->countsByType($userId->value, Direction::Incoming);
+        $counts = $this->relations->countsByView($userId->value, $viewerRoles);
 
         $result = [];
 
-        foreach (RelationType::ordered() as $type) {
-            $result[] = $this->summary($type, Direction::Outgoing, $outgoing);
-            $result[] = $this->summary($type, Direction::Incoming, $incoming);
+        foreach (RelationView::ordered() as $view) {
+            $count = $counts[$view->value] ?? 0;
+
+            $result[] = new RelationTypeSummary(
+                relation: $view->value,
+                label: $view->label(),
+                description: $view->description($count),
+                count: $count,
+                available: $count > 0,
+                counterpartRole: $view->counterpartRole(),
+            );
         }
 
         return $result;
-    }
-
-    /**
-     * @param array<string, int> $counts RelationType::value => count
-     */
-    private function summary(RelationType $type, Direction $direction, array $counts): RelationTypeSummary
-    {
-        $count = $counts[$type->value] ?? 0;
-        $isOwner = $direction->isOutgoing();
-
-        return new RelationTypeSummary(
-            relation: $type->value,
-            direction: $direction->value,
-            role: $type->roleAt($isOwner),
-            label: $type->labelAt($isOwner),
-            description: $type->descriptionAt($isOwner, $count),
-            count: $count,
-            available: $count > 0,
-            counterpartRole: $isOwner ? $type->counterpartRole() : $type->ownerRole(),
-        );
     }
 }

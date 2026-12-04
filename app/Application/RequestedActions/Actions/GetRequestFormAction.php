@@ -36,6 +36,14 @@ final readonly class GetRequestFormAction
             );
         }
 
+        // Инварианты типа действия (уже ученик, уже есть активная заявка):
+        // текст ошибки формирует handler, здесь — только трансляция в 4xx.
+        $violations = $handler->violationOfRequestCreation($arguments);
+
+        if ($violations !== []) {
+            throw $violations[0];
+        }
+
         return $handler->getRequestForm($arguments);
     }
 }

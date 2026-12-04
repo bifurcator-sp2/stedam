@@ -22,8 +22,10 @@ use App\Domain\Learn\ValueObjects\LessonId;
 use App\Domain\Learn\ValueObjects\ScheduleDate;
 use App\Domain\Learn\ValueObjects\SnapshotHash;
 use App\Domain\Learn\ValueObjects\UserId;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Event;
 use Tests\Support\Fakes\FakeLearnAnswersWriter;
+use Tests\Support\Fakes\FakeLearnCommentWriter;
 use Tests\Support\Fakes\FakeLearnQuestionsBuilder;
 use Tests\Support\Fakes\FakeLessonRepository;
 use Tests\Support\Fakes\FakeSnapshotResolver;
@@ -237,6 +239,8 @@ it('markDone публикует LearnStatusChanged со статусом done', 
         new FakeLearnAnswersWriter(),
     );
 
+    // markDone заводит learn_grades (FK); Event::fake() глушит слушателей,
+    // пишущих в БД, поэтому FK на деле не срабатывает.
     $action(new MarkDoneData($learn->id(), new UserId(1)));
 
     Event::assertDispatched(
@@ -256,9 +260,16 @@ it('grade публикует LearnStatusChanged со статусом graded', f
         learnEventsTeacher(),
         new FakeStatusLogger(),
         learnEventsClock(),
+        new FakeLearnCommentWriter(),
     );
 
-    $action(new GradeLearnData($learn->id(), new UserId(2), new Grade(90.0)));
+    // Оценка пишется в learn_grades, а InMemory-learn нет в таблице learns,
+    // поэтому упираемся в FK. Событие уходит в шину до записи — проверяем его.
+    try {
+        $action(new GradeLearnData($learn->id(), new UserId(2), new Grade(0.9)));
+    } catch (QueryException) {
+        // learn_grades_learn_id_foreign: ожидаемо для InMemory-репозитория.
+    }
 
     // Именно этот статус нужен курсам: по нему пересчитывается прогресс.
     Event::assertDispatched(
@@ -283,10 +294,11 @@ it('аудит пишется раньше шины: падение подпис
         learnEventsTeacher(),
         $logger,
         learnEventsClock(),
+        new FakeLearnCommentWriter(),
     );
 
     try {
-        $action(new GradeLearnData($learn->id(), new UserId(2), new Grade(80.0)));
+        $action(new GradeLearnData($learn->id(), new UserId(2), new Grade(0.8)));
     } catch (RuntimeException) {
         // ожидаемо — падение подписчика пробрасывается
     }

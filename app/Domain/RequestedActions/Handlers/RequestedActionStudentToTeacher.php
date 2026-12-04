@@ -14,6 +14,7 @@ use App\Domain\RequestedActions\Enums\VoteDecision;
 use App\Domain\RequestedActions\Exceptions\AlreadyStudentOfTeacherException;
 use App\Domain\RequestedActions\Exceptions\AlreadyVotedException;
 use App\Domain\RequestedActions\Exceptions\NotAConsumerException;
+use App\Domain\RequestedActions\Exceptions\RequestedActionAlreadyExistsException;
 use App\Domain\RequestedActions\Exceptions\RequestedActionDomainException;
 use App\Domain\RequestedActions\Exceptions\RequestedActionFatalException;
 use App\Domain\RequestedActions\Exceptions\TeacherDeletedException;
@@ -66,7 +67,6 @@ final readonly class RequestedActionStudentToTeacher implements RequestedActionH
     public function getRequestForm(array $arguments): array
     {
         $teacherId = $this->teacherId($arguments);
-        $studentId = (int) ($arguments['user_id'] ?? 0);
 
         // Преподаватель не найден → форма без данных контрагента.
         if (! $this->userExists($teacherId)) {
@@ -75,15 +75,58 @@ final readonly class RequestedActionStudentToTeacher implements RequestedActionH
 
         $teacher = $this->userRef($teacherId);
 
-        // Уже ученик этого преподавателя — форма не нужна → 409 с данными
-        // преподавателя (маппинг в bootstrap/app.php).
-        if ($studentId > 0 && $this->hasTeacher($studentId, $teacherId)) {
-            throw AlreadyStudentOfTeacherException::forTeacher($teacher['id'], $teacher['name']);
+        // Инварианты типа действия: уже ученик / уже есть активная заявка →
+        // форма не нужна, Application-слой отдаст 409 (bootstrap/app.php).
+        $violations = $this->violationOfRequestCreation($arguments);
+
+        if ($violations !== []) {
+            throw $violations[0];
         }
 
         // `$user` — токен, как в текстах уведомлений RequestedAction: фронт
         // подставляет по нему ссылку на пользователя из `user`.
         return $this->requestForm('Вы действительно хотите стать учеником $user?', $teacher);
+    }
+
+    public function violationOfRequestCreation(array $arguments): array
+    {
+        $studentId = (int) ($arguments['user_id'] ?? 0);
+        $teacherId = $this->teacherId($arguments);
+
+        if ($studentId <= 0) {
+            return [];
+        }
+
+        // Уже ученик этого преподавателя — заявка бессмысленна.
+        if ($this->hasTeacher($studentId, $teacherId)) {
+            $teacher = $this->userRef($teacherId);
+
+            return [AlreadyStudentOfTeacherException::forTeacher($teacher['id'], $teacher['name'])];
+        }
+
+        // Уже есть незавершённая заявка этого типа в отношении этого
+        // преподавателя. Терминальные статусы (rejected/done/error) не мешают
+        // подать новую.
+        $hasActive = $this->db->connection()
+            ->table('requested_actions')
+            ->where('user_id', $studentId)
+            ->where('handler', self::ALIAS)
+            ->where('status', '!=', RequestedActionStatus::Rejected->value)
+            ->where('status', '!=', RequestedActionStatus::Done->value)
+            ->where('status', '!=', RequestedActionStatus::Error->value)
+            ->where('payload->teacher_id', $teacherId)
+            ->exists();
+
+        if (! $hasActive) {
+            return [];
+        }
+
+        $teacherName = $this->displayNameOf($teacherId) ?? "#{$teacherId}";
+
+        // `$user` в тексте — принятая в проекте практика: это токен, а не имя.
+        // Фронт по нему подставляет ссылку на преподавателя из `user`
+        // и вставляет правильные кнопки действий (отозвать/дождаться).
+        return [RequestedActionAlreadyExistsException::forUser($teacherId, $teacherName)];
     }
 
     public function registerUserRequest(array $arguments): ?array

@@ -35,6 +35,8 @@ final class EloquentActualLessonGradeQuery implements ActualLessonGradeQueryInte
             ->whereIn('learns.lesson_id', $lessonIds)
             ->select([
                 'learns.lesson_id',
+                'learns.id as learn_id',
+                'learn_grades.id',
                 'learn_grades.grade',
                 'learn_grades.pre_grade',
                 DB::raw(
@@ -46,11 +48,13 @@ final class EloquentActualLessonGradeQuery implements ActualLessonGradeQueryInte
         $rows = DB::query()
             ->fromSub($ranked, 'ranked')
             ->where('rn', 1)
-            ->get(['lesson_id', 'grade', 'pre_grade']);
+            ->get(['lesson_id', 'learn_id', 'id', 'grade', 'pre_grade']);
 
         $result = [];
         foreach ($rows as $row) {
             $result[(int) $row->lesson_id] = self::summarize(
+                (int) $row->id,
+                (int) $row->learn_id,
                 $row->grade === null ? null : (float) $row->grade,
                 $row->pre_grade === null ? null : (float) $row->pre_grade,
             );
@@ -59,16 +63,16 @@ final class EloquentActualLessonGradeQuery implements ActualLessonGradeQueryInte
         return $result;
     }
 
-    private static function summarize(?float $grade, ?float $preGrade): GradeSummary
+    private static function summarize(int $gradeId, int $learnId, ?float $grade, ?float $preGrade): GradeSummary
     {
         if ($grade !== null) {
-            return new GradeSummary($grade, self::STATUS_GRADED);
+            return new GradeSummary($gradeId, $learnId, $grade, self::STATUS_GRADED);
         }
 
         if ($preGrade !== null) {
-            return new GradeSummary($preGrade, self::STATUS_PRE_GRADED);
+            return new GradeSummary($gradeId, $learnId, $preGrade, self::STATUS_PRE_GRADED);
         }
 
-        return new GradeSummary(null, self::STATUS_PENDING);
+        return new GradeSummary($gradeId, $learnId, null, self::STATUS_PENDING);
     }
 }

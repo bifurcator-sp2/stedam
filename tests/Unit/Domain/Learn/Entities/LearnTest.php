@@ -69,10 +69,10 @@ describe('reconstitute', function () {
             new LessonId(20),
             LearnStatus::Graded,
             domainSnapshot(),
-            new Grade(90),
+            new Grade(0.9),
             new UserId(5),
             null,
-            answerImages(1),
+            strokeAnswers(1),
             domainNow(),
             null,
             domainLater(),
@@ -81,7 +81,7 @@ describe('reconstitute', function () {
 
         expect($learn->id()?->value)->toBe(1)
             ->and($learn->status())->toBe(LearnStatus::Graded)
-            ->and($learn->grade()?->value)->toBe(90.0)
+            ->and($learn->grade()?->value)->toBe(0.9)
             ->and($learn->gradedBy()?->value)->toBe(5)
             ->and($learn->completedAt())->toEqual(domainLater());
     });
@@ -126,13 +126,13 @@ describe('reconstitute', function () {
     it('allows graded without graded_by (auto-graded by system)', function () {
         $learn = Learn::reconstitute(
             new LearnId(1), new UserId(10), new LessonId(20),
-            LearnStatus::Graded, domainSnapshot(), new Grade(90), null, null,
+            LearnStatus::Graded, domainSnapshot(), new Grade(0.9), null, null,
             LearnAnswers::empty(),
             domainNow(), null, domainNow(), domainNow(),
         );
 
         expect($learn->status())->toBe(LearnStatus::Graded)
-            ->and($learn->grade()?->value)->toBe(90.0)
+            ->and($learn->grade()?->value)->toBe(0.9)
             ->and($learn->gradedBy())->toBeNull();
     });
 
@@ -260,10 +260,10 @@ describe('cancel', function () {
 describe('markDone', function () {
     it('transitions in_progress → done, storing answers and completedAt', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
-        $learn->markDone(answerImages(1), domainLater());
+        $learn->markDone(strokeAnswers(1), domainLater());
 
         expect($learn->status())->toBe(LearnStatus::Done)
-            ->and($learn->answers()->toArray())->toBe([['index' => 1, 'file' => 'answers/1.webp']])
+            ->and($learn->answers()->toArray())->toBe(strokeAnswers(1)->toArray())
             ->and($learn->statusDate())->toEqual(domainLater())
             ->and($learn->completedAt())->toEqual(domainLater());
     });
@@ -293,20 +293,20 @@ describe('markGraded', function () {
     it('transitions done → graded', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
         $learn->markDone(LearnAnswers::empty(), domainLater());
-        $learn->markGraded(new Grade(85.5), new UserId(2), domainLater());
+        $learn->markGraded(new Grade(0.855), new UserId(2), domainLater());
 
         expect($learn->status())->toBe(LearnStatus::Graded)
-            ->and($learn->grade()?->value)->toBe(85.5)
+            ->and($learn->grade()?->value)->toBe(0.855)
             ->and($learn->gradedBy()?->value)->toBe(2);
     });
 
     it('allows auto-grading without user (gradedBy = null)', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
         $learn->markDone(LearnAnswers::empty(), domainLater());
-        $learn->markGraded(new Grade(100), null, domainLater());
+        $learn->markGraded(new Grade(1.0), null, domainLater());
 
         expect($learn->status())->toBe(LearnStatus::Graded)
-            ->and($learn->grade()?->value)->toBe(100.0)
+            ->and($learn->grade()?->value)->toBe(1.0)
             ->and($learn->gradedBy())->toBeNull();
     });
 
@@ -315,7 +315,7 @@ describe('markGraded', function () {
         $learn->markDone(LearnAnswers::empty(), domainLater());
 
         $gradedAt = new DateTimeImmutable('2025-01-01 15:00:00 UTC');
-        $learn->markGraded(new Grade(70), new UserId(2), $gradedAt);
+        $learn->markGraded(new Grade(0.7), new UserId(2), $gradedAt);
 
         // completedAt — момент done, не перетирается при graded
         expect($learn->completedAt())->toEqual(domainLater())
@@ -325,16 +325,16 @@ describe('markGraded', function () {
     it('throws when already graded', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
         $learn->markDone(LearnAnswers::empty(), domainLater());
-        $learn->markGraded(new Grade(85.5), new UserId(2), domainLater());
+        $learn->markGraded(new Grade(0.855), new UserId(2), domainLater());
 
-        expect(fn () => $learn->markGraded(new Grade(90), new UserId(2), domainLater()))
+        expect(fn () => $learn->markGraded(new Grade(0.9), new UserId(2), domainLater()))
             ->toThrow(LearnAlreadyGraded::class);
     });
 
     it('forbids grading from in_progress', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
 
-        expect(fn () => $learn->markGraded(new Grade(85), new UserId(2), domainLater()))
+        expect(fn () => $learn->markGraded(new Grade(0.85), new UserId(2), domainLater()))
             ->toThrow(InvalidStatusTransition::class);
     });
 
@@ -346,7 +346,7 @@ describe('markGraded', function () {
             domainNow(),
         );
 
-        expect(fn () => $learn->markGraded(new Grade(85), new UserId(2), domainLater()))
+        expect(fn () => $learn->markGraded(new Grade(0.85), new UserId(2), domainLater()))
             ->toThrow(InvalidStatusTransition::class);
     });
 });

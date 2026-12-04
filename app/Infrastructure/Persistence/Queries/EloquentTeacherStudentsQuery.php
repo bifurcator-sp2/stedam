@@ -10,12 +10,14 @@ use App\Application\Shared\Pagination\PaginatedResult;
 use App\Domain\Learn\Enums\LearnStatus;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Список учеников + агрегаты по learns (count/status/avg score).
  *
- * Агрегаты считаются подзапросами-подсчётами через withCount/withAvg
- * по связи learns, чтобы не тянуть дубликаты join'ом.
+ * Агрегаты считаются подзапросами-подсчётами через withCount по связи learns,
+ * чтобы не тянуть дубликаты join'ом. Средняя оценка — подзапрос по
+ * learn_grades (последняя строка оценки каждого прохождения).
  */
 final class EloquentTeacherStudentsQuery implements TeacherStudentsQueryInterface
 {
@@ -25,6 +27,18 @@ final class EloquentTeacherStudentsQuery implements TeacherStudentsQueryInterfac
         int $page,
         int $perPage,
     ): PaginatedResult {
+        // Оценка живёт в learn_grades (доля 0..1): среднее берём отдельным
+        // подзапросом по последней строке оценки каждого оценённого прохождения.
+        $avgGrade = DB::table('learn_grades')
+            ->selectRaw('avg(grade)')
+            ->join('learns', 'learns.id', '=', 'learn_grades.learn_id')
+            ->whereColumn('learns.user_id', 'users.id')
+            ->where('learns.status', LearnStatus::Graded->value)
+            ->whereRaw('learn_grades.id = ('
+                .'select lg.id from learn_grades lg'
+                .' where lg.learn_id = learns.id'
+                .' order by lg.id desc limit 1)');
+
         $query = User::query()
             ->whereIn('id', $studentIds)
             ->withCount([
@@ -33,10 +47,7 @@ final class EloquentTeacherStudentsQuery implements TeacherStudentsQueryInterfac
                 'learns as awaiting_grade_count' => fn (Builder $q) => $q->where('status', LearnStatus::Done->value),
                 'learns as graded_count' => fn (Builder $q) => $q->where('status', LearnStatus::Graded->value),
             ])
-            ->withAvg(
-                ['learns as avg_score' => fn (Builder $q) => $q->where('status', LearnStatus::Graded->value)],
-                'score',
-            )
+            ->selectSub($avgGrade, 'avg_grade')
             ->orderBy('name')
             ->orderBy('id');
 
@@ -60,7 +71,7 @@ final class EloquentTeacherStudentsQuery implements TeacherStudentsQueryInterfac
                 inProgress: (int) ($u->in_progress_count ?? 0),
                 awaitingGrade: (int) ($u->awaiting_grade_count ?? 0),
                 graded: (int) ($u->graded_count ?? 0),
-                avgScore: $u->avg_score !== null ? round((float) $u->avg_score, 2) : null,
+                avgScore: $u->avg_grade !== null ? round((float) $u->avg_grade, 2) : null,
             ),
             $paginator->items(),
         );

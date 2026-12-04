@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\Persistence\Queries;
 
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 
@@ -17,6 +18,11 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * Формула зафиксирована в одном месте: иначе scope прохождений (Learn),
  * контекст курсов (Course) и счётчики профиля (Community) начнут расходиться
  * на граничных датах.
+ *
+ * Момент сравнения передаётся параметром и по умолчанию берётся из PHP
+ * (now()). Так условие не зависит от часового пояса сессии БД: PostgreSQL
+ * сравнивает timestampTz по абсолютному времени, а NOW() в базе с другой
+ * зоной (например, в тестах) дал бы другой момент.
  */
 final class ActiveUserRelation
 {
@@ -27,17 +33,18 @@ final class ActiveUserRelation
      * @param TBuilder $query
      * @return TBuilder
      */
-    public static function apply(QueryBuilder|EloquentBuilder $query, string $alias = ''): QueryBuilder|EloquentBuilder
+    public static function apply(QueryBuilder|EloquentBuilder $query, ?DateTimeInterface $now = null): QueryBuilder|EloquentBuilder
     {
-        $from = self::column('active_from', $alias);
-        $to = self::column('active_to', $alias);
+        $now ??= now();
+        $from = 'active_from';
+        $to = 'active_to';
 
-        return $query->where(function (QueryBuilder|EloquentBuilder $q) use ($from, $to): void {
+        return $query->where(function (QueryBuilder|EloquentBuilder $q) use ($from, $now): void {
             $q->whereNull($from)
-                ->orWhere($from, '<=', now());
-        })->where(function (QueryBuilder|EloquentBuilder $q) use ($to): void {
+                ->orWhere($from, '<=', $now);
+        })->where(function (QueryBuilder|EloquentBuilder $q) use ($to, $now): void {
             $q->whereNull($to)
-                ->orWhere($to, '>', now());
+                ->orWhere($to, '>', $now);
         });
     }
 
@@ -49,18 +56,14 @@ final class ActiveUserRelation
      * @param TBuilder $query
      * @return TBuilder
      */
-    public static function notEnded(QueryBuilder|EloquentBuilder $query, string $alias = ''): QueryBuilder|EloquentBuilder
+    public static function notEnded(QueryBuilder|EloquentBuilder $query, ?DateTimeInterface $now = null): QueryBuilder|EloquentBuilder
     {
-        $to = self::column('active_to', $alias);
+        $now ??= now();
+        $to = 'active_to';
 
-        return $query->where(function (QueryBuilder|EloquentBuilder $q) use ($to): void {
+        return $query->where(function (QueryBuilder|EloquentBuilder $q) use ($to, $now): void {
             $q->whereNull($to)
-                ->orWhere($to, '>', now());
+                ->orWhere($to, '>', $now);
         });
-    }
-
-    private static function column(string $name, string $alias): string
-    {
-        return $alias === '' ? $name : "{$alias}.{$name}";
     }
 }

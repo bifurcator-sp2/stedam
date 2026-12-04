@@ -54,6 +54,11 @@ class AppServiceProvider extends ServiceProvider
             \App\Application\Learn\Ports\LearnAnswersWriterInterface::class,
             \App\Infrastructure\Persistence\Repositories\EloquentLearnAnswersWriter::class,
         );
+        // Запись штрихов-комментариев преподавателя в learns.grader_comment.
+        $this->app->bind(
+            \App\Application\Learn\Ports\LearnCommentWriterInterface::class,
+            \App\Infrastructure\Persistence\Repositories\EloquentLearnCommentWriter::class,
+        );
 
         // ===== Домен «уроки и задания» (DDD-слои) =====
         //
@@ -109,6 +114,11 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(
             \App\Application\Learn\Ports\ActualLessonScopeBuilderInterface::class,
             \App\Infrastructure\Persistence\Queries\EloquentActualLessonScopeBuilder::class,
+        );
+        // Read-side: прямая связь «учитель → ученик» по графу user_relations.
+        $this->app->bind(
+            \App\Application\Learn\Ports\LearnTeacherRelationInterface::class,
+            \App\Infrastructure\Persistence\Queries\EloquentLearnTeacherRelation::class,
         );
         // Read-side: последняя оценка по уроку для пользователя (срез grades).
         $this->app->bind(
@@ -196,22 +206,6 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(
             \App\Application\Learn\Ports\TeacherStudentsQueryInterface::class,
             \App\Infrastructure\Persistence\Queries\EloquentTeacherStudentsQuery::class,
-        );
-
-        // Хранилище изображений-ответов (публичный S3, шардировано).
-        $this->app->bind(
-            \App\Application\Learn\Ports\AnswerStorageInterface::class,
-            fn ($app) => new \App\Infrastructure\Learn\S3AnswerStorage(
-                filesystems: $app->make(\Illuminate\Contracts\Filesystem\Factory::class),
-                images: $app->make(\Intervention\Image\Interfaces\ImageManagerInterface::class),
-                disk: (string) config('learn.answers.disk', 's3_public'),
-                prefix: (string) config('learn.answers.prefix', 'answers'),
-                transcode: (bool) config('learn.answers.transcode', true),
-                resize: (bool) config('learn.answers.resize', true),
-                maxSide: (int) config('learn.answers.max_side', 1024),
-                convertToWebp: (bool) config('learn.answers.convert_to_webp', true),
-                quality: (int) config('learn.answers.quality', 80),
-            ),
         );
     }
 

@@ -64,10 +64,9 @@ class MakeLearnGradesCommand extends Command
             $now = now();
 
             $rows = $learns->map(static fn (Learn $learn): array => [
-                'learn_id'       => $learn->id,
-                'grader_comment' => '',
-                'created_at'     => $now,
-                'updated_at'     => $now,
+                'learn_id'   => $learn->id,
+                'created_at' => $now,
+                'updated_at' => $now,
             ])->all();
 
             if ($rows !== []) {

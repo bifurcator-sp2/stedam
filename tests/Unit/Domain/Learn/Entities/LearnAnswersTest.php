@@ -13,18 +13,18 @@ use App\Domain\Learn\ValueObjects\UserId;
 describe('updateAnswers', function () {
     it('replaces answers in in_progress', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(1, 2), domainNow());
-        $learn->updateAnswers(answerImages(1));
+        $learn->updateAnswers(strokeAnswers(1));
 
-        expect($learn->answers()->toArray())->toBe([['index' => 1, 'file' => 'answers/1.webp']]);
+        expect($learn->answers()->indices())->toBe([1]);
 
         // полная замена, не мерж
-        $learn->updateAnswers(answerImages(2));
-        expect($learn->answers()->toArray())->toBe([['index' => 2, 'file' => 'answers/2.webp']]);
+        $learn->updateAnswers(strokeAnswers(2));
+        expect($learn->answers()->indices())->toBe([2]);
     });
 
     it('can clear answers', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
-        $learn->updateAnswers(answerImages(1));
+        $learn->updateAnswers(strokeAnswers(1));
         $learn->updateAnswers(LearnAnswers::empty());
 
         expect($learn->answers()->isEmpty())->toBeTrue();
@@ -34,13 +34,13 @@ describe('updateAnswers', function () {
         $learn = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
         $before = $learn->statusDate();
 
-        $learn->updateAnswers(answerImages(1));
+        $learn->updateAnswers(strokeAnswers(1));
 
         expect($learn->statusDate())->toEqual($before);
     });
 
     it('forbids updating answers outside in_progress', function (Learn $learn) {
-        expect(fn () => $learn->updateAnswers(answerImages(1)))
+        expect(fn () => $learn->updateAnswers(strokeAnswers(1)))
             ->toThrow(InvalidStatusTransition::class);
     })->with([
         'created'   => [fn () => Learn::assign(new UserId(1), new LessonId(10), domainNow())],
@@ -58,7 +58,7 @@ describe('updateAnswers', function () {
         'graded'    => [function () {
             $l = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
             $l->markDone(LearnAnswers::empty(), domainLater());
-            $l->markGraded(new Grade(90), new UserId(2), domainLater());
+            $l->markGraded(new Grade(0.9), new UserId(2), domainLater());
             return $l;
         }],
     ]);
@@ -85,7 +85,7 @@ describe('archive', function () {
         'graded'      => [function () {
             $l = Learn::startNow(new UserId(1), new LessonId(10), domainSnapshot(), domainQuestions(), domainNow());
             $l->markDone(LearnAnswers::empty(), domainLater());
-            $l->markGraded(new Grade(90), new UserId(2), domainLater());
+            $l->markGraded(new Grade(0.9), new UserId(2), domainLater());
             return $l;
         }],
     ]);

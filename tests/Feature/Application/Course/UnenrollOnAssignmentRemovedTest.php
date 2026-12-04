@@ -37,7 +37,7 @@ it('удаляет не начатые прохождения всех урок�
     $student = new UserId(5);
 
     foreach ([10, 20, 30] as $id) {
-        $learn->enrollLesson($student, new LessonId($id));
+        $learn->seedUnstarted($student, new LessonId($id));
     }
 
     makeUnenrollListener($scene, $learn)->handle(assignmentRemoved($course->id(), 5));
@@ -51,8 +51,8 @@ it('сохраняет начатое прохождение', function () {
     $course = $scene->savedCourseWithLessons(['Тема 1' => [10, 20]]);
     $student = new UserId(5);
 
-    $learn->enrollLesson($student, new LessonId(10));
-    $learn->enrollLesson($student, new LessonId(20));
+    $learn->seedUnstarted($student, new LessonId(10));
+    $learn->seedUnstarted($student, new LessonId(20));
 
     // Урок 10 ученик начал проходить — его стирать нельзя (§17.2).
     $learn->markStarted($student, new LessonId(10));
@@ -70,7 +70,7 @@ it('сохраняет сданный урок', function () {
     $course = $scene->savedCourseWithLessons(['Тема 1' => [10, 20]]);
     $student = new UserId(5);
 
-    $learn->enrollLesson($student, new LessonId(10));
+    $learn->seedUnstarted($student, new LessonId(10));
     $learn->setGrade($student, new LessonId(10), 0.9);
     $learn->markStarted($student, new LessonId(10));
 
@@ -85,8 +85,8 @@ it('не трогает прохождения другого ученика', f
     $learn = new InMemoryLearnPort();
     $course = $scene->savedCourseWithLessons(['Тема 1' => [10]]);
 
-    $learn->enrollLesson(new UserId(5), new LessonId(10));
-    $learn->enrollLesson(new UserId(6), new LessonId(10));
+    $learn->seedUnstarted(new UserId(5), new LessonId(10));
+    $learn->seedUnstarted(new UserId(6), new LessonId(10));
 
     makeUnenrollListener($scene, $learn)->handle(assignmentRemoved($course->id(), 5));
 

@@ -7,7 +7,6 @@ use App\Application\Course\Actions\UnassignCourseAction;
 use App\Application\Course\Context\CourseViewerContext;
 use App\Application\Course\Exceptions\CourseAccessDenied;
 use App\Application\Course\Exceptions\CourseNotFound;
-use App\Domain\Course\Events\CourseAssignmentCreated;
 use App\Domain\Course\Events\CourseAssignmentRemoved;
 use App\Domain\Course\ValueObjects\CourseId;
 use App\Domain\Course\ValueObjects\UserId;

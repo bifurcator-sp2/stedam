@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Models\Course;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -47,7 +48,7 @@ it('lists the students of the current teacher', function () {
     $teacher = communityUserWithRole('teacher');
     $studentA = communityUserWithRole('student');
     $studentB = communityUserWithRole('student');
-    $stranger = communityUserWithRole('student');
+    $stranger = communityUserWithRole('teacher');
 
     communityUserRelate($teacher, $studentA, 'teacher');
     communityUserRelate($teacher, $studentB, 'teacher');
@@ -55,7 +56,7 @@ it('lists the students of the current teacher', function () {
     communityUserRelate($stranger, $studentA, 'teacher');
 
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=teacher&counterpart_role=student&page=1&per_page=20')
+        ->getJson('/api/users?relation=studentsOfTeacher&page=1&per_page=20')
         ->assertOk()
         ->assertJsonCount(2, 'data')
         ->assertJsonPath('meta.current_page', 1)
@@ -78,7 +79,7 @@ it('searches within the related users only', function () {
     communityUserRelate($teacher, $other, 'teacher');
 
     $this->actingAs($teacher)
-        ->getJson('/api/users?search=иван&relation=teacher&counterpart_role=student')
+        ->getJson('/api/users?search=иван&relation=studentsOfTeacher')
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $matched->id)
@@ -87,24 +88,48 @@ it('searches within the related users only', function () {
 
     // Поиск по id тоже ограничен своей связью.
     $this->actingAs($teacher)
-        ->getJson('/api/users?search='.$notRelated->id.'&relation=teacher&counterpart_role=student')
+        ->getJson('/api/users?search='.$notRelated->id.'&relation=studentsOfTeacher')
         ->assertOk()
         ->assertJsonCount(0, 'data');
 });
 
-it('returns an empty list for unknown relation codes', function () {
+it('returns an empty list for unknown relation keys', function () {
     $teacher = communityUserWithRole('teacher');
     $student = communityUserWithRole('student');
     communityUserRelate($teacher, $student, 'teacher');
 
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=unknown&counterpart_role=student')
+        ->getJson('/api/users?relation=unknown')
         ->assertOk()
         ->assertJsonCount(0, 'data');
 
-    // Роль на другом конце не соответствует типу ребра.
+    // Старые ключи удалены: relation=teacher — это уже не тип ребра.
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=teacher&counterpart_role=parent')
+        ->getJson('/api/users?relation=teacher')
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+});
+
+it('returns an empty list when the viewer does not own the view role', function () {
+    $student = communityUserWithRole('student');
+    $otherStudent = communityUserWithRole('student');
+    communityUserRelate($student, $otherStudent, 'teacher');
+
+    // Ученик не может «иметь учеников»: роли teacher нет.
+    $this->actingAs($student)
+        ->getJson('/api/users?relation=studentsOfTeacher')
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+});
+
+it('does not list people whose role mismatches the view', function () {
+    $teacher = communityUserWithRole('teacher');
+    $parent = communityUserWithRole('parent');
+    // Ребро teacher есть, но человек на другом конце — родитель.
+    communityUserRelate($teacher, $parent, 'teacher');
+
+    $this->actingAs($teacher)
+        ->getJson('/api/users?relation=studentsOfTeacher')
         ->assertOk()
         ->assertJsonCount(0, 'data');
 });
@@ -115,26 +140,88 @@ it('ignores ended links', function () {
     communityUserRelate($teacher, $student, 'teacher', new DateTimeImmutable('-1 day'));
 
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=teacher&counterpart_role=student')
+        ->getJson('/api/users?relation=studentsOfTeacher')
         ->assertOk()
         ->assertJsonCount(0, 'data');
 });
 
-it('lists managers of the current teacher in incoming direction', function () {
-    $methodologist = communityUserWithRole('methodologist');
+it('lists teachers of the current student', function () {
+    $student = communityUserWithRole('student');
     $teacher = communityUserWithRole('teacher');
+    communityUserRelate($teacher, $student, 'teacher');
+
+    $this->actingAs($student)
+        ->getJson('/api/users?relation=teachersOfStudent')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $teacher->id);
+});
+
+it('lists children and parents of the current user', function () {
+    $parent = communityUserWithRole('parent');
+    $child = communityUserWithRole('student');
+    $otherParent = communityUserWithRole('parent');
+    communityUserRelate($parent, $child, 'parent');
+    communityUserRelate($otherParent, $child, 'parent');
+
+    $this->actingAs($parent)
+        ->getJson('/api/users?relation=childrenOfParent')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $child->id);
+
+    $this->actingAs($child)
+        ->getJson('/api/users?relation=parentsOfChild')
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+});
+
+it('lists methodologists of the current teacher only among my own edges', function () {
+    $teacher = communityUserWithRole('teacher');
+    $methodologist = communityUserWithRole('methodologist');
+    $otherTeacher = communityUserWithRole('teacher');
+    // Чужое ребро того же методиста — не моё.
     communityUserRelate($methodologist, $teacher, 'methodologist');
+    communityUserRelate($methodologist, $otherTeacher, 'methodologist');
 
     $this->actingAs($teacher)
-        ->getJson('/api/users?direction=incoming&relation=methodologist&counterpart_role=methodologist')
+        ->getJson('/api/users?relation=methodologistsOfTeacher')
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $methodologist->id);
 });
 
+it('lists teachers and methodologists of managers', function () {
+    $methodologist = communityUserWithRole('methodologist');
+    $teacher = communityUserWithRole('teacher');
+    communityUserRelate($methodologist, $teacher, 'methodologist');
+
+    $this->actingAs($methodologist)
+        ->getJson('/api/users?relation=teachersOfMethodologist')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $teacher->id);
+
+    $headteacher = communityUserWithRole('headteacher');
+    communityUserRelate($headteacher, $methodologist, 'headteacher');
+
+    $this->actingAs($headteacher)
+        ->getJson('/api/users?relation=methodologistsOfHeadteacher')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $methodologist->id);
+
+    $this->actingAs($methodologist)
+        ->getJson('/api/users?relation=headteachersOfMethodologist')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $headteacher->id);
+});
+
 it('filters related users by required roles', function () {
     $teacher = communityUserWithRole('teacher');
     $studentParent = communityUserWithRole('student');
+    Role::firstOrCreate(['name' => 'parent', 'guard_name' => 'web']);
     $studentParent->assignRole('parent');
     $studentOnly = communityUserWithRole('student');
 
@@ -143,20 +230,20 @@ it('filters related users by required roles', function () {
 
     // Ученики, которые при этом являются родителями.
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=teacher&counterpart_role=student&roles[]=parent')
+        ->getJson('/api/users?relation=studentsOfTeacher&roles[]=parent')
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $studentParent->id);
 
     // Пользователь должен обладать всеми ролями из списка.
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=teacher&counterpart_role=student&roles[]=student&roles[]=parent')
+        ->getJson('/api/users?relation=studentsOfTeacher&roles[]=student&roles[]=parent')
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $studentParent->id);
 
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=teacher&counterpart_role=student&roles[]=student&roles[]=methodologist')
+        ->getJson('/api/users?relation=studentsOfTeacher&roles[]=student&roles[]=methodologist')
         ->assertOk()
         ->assertJsonCount(0, 'data');
 });
@@ -173,25 +260,44 @@ it('filters users by roles without a relation', function () {
         ->assertJsonPath('data.0.id', $parent->id);
 });
 
-it('ignores relation or counterpart_role when given alone', function () {
+it('excludes users already assigned to the course when assign_for_course_id is set', function () {
     $teacher = communityUserWithRole('teacher');
-    $student = communityUserWithRole('student');
-    communityUserRelate($teacher, $student, 'teacher');
+    $assigned = communityUserWithRole('student');
+    $free = communityUserWithRole('student');
+    communityUserRelate($teacher, $assigned, 'teacher');
+    communityUserRelate($teacher, $free, 'teacher');
 
-    // Только relation — связь не применяется, отдаются все пользователи.
+    $course = Course::create([
+        'user_id' => $teacher->id,
+        'title' => 'Курс',
+        'description' => 'Описание',
+        'locale' => 'ru',
+        'threshold_multipler' => 1,
+        'time_gap_multipler' => 1,
+    ]);
+
+    DB::table('course_assignments')->insert([
+        'course_id' => $course->id,
+        'student_id' => $assigned->id,
+        'assigned_by' => $teacher->id,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
     $this->actingAs($teacher)
-        ->getJson('/api/users?relation=teacher')
+        ->getJson('/api/users?relation=studentsOfTeacher&assign_for_course_id='.$course->id)
         ->assertOk()
-        ->assertJsonCount(2, 'data');
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $free->id);
 
-    // Только counterpart_role — аналогично.
+    // Невалидное значение — фильтр не применяется.
     $this->actingAs($teacher)
-        ->getJson('/api/users?counterpart_role=student')
+        ->getJson('/api/users?relation=studentsOfTeacher&assign_for_course_id=0')
         ->assertOk()
         ->assertJsonCount(2, 'data');
 });
 
 it('requires authentication', function () {
-    $this->getJson('/api/users?relation=teacher&counterpart_role=student')
+    $this->getJson('/api/users?relation=studentsOfTeacher')
         ->assertUnauthorized();
 });

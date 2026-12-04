@@ -9,15 +9,21 @@ use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Shared\Pagination\PaginatedResult;
 use App\Domain\Learn\Entities\Learn;
 use App\Domain\Learn\Exceptions\LearnNotFound;
+use App\Domain\Learn\ValueObjects\LearnGradeId;
 use App\Domain\Learn\ValueObjects\LearnId;
 use App\Domain\Learn\ValueObjects\LessonId;
 use App\Domain\Learn\ValueObjects\UserId;
+use App\Models\Learn as LearnModel;
 
 final class InMemoryLearnRepository implements LearnRepositoryInterface
 {
     /** @var array<int, Learn> */
     private array $items = [];
     private int $nextId = 1;
+
+    /** @var array<int, int> learnId => последний grade id */
+    private array $gradeIds = [];
+    private int $nextGradeId = 1;
 
     public function save(Learn $learn): Learn
     {
@@ -31,6 +37,24 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         $this->items[$learn->id()->value] = $learn;
 
         return $learn;
+    }
+
+    public function findGradeIdByLearnId(LearnId $learnId): ?LearnGradeId
+    {
+        $id = $this->gradeIds[$learnId->value] ?? null;
+
+        return $id === null ? null : new LearnGradeId($id);
+    }
+
+    public function ensureGradeRow(LearnId $learnId): LearnGradeId
+    {
+        if (!isset($this->items[$learnId->value])) {
+            throw new LearnNotFound("Learn {$learnId->value} not found");
+        }
+
+        $this->gradeIds[$learnId->value] ??= $this->nextGradeId++;
+
+        return new LearnGradeId($this->gradeIds[$learnId->value]);
     }
 
     public function insert(Learn $learn): Learn
@@ -95,6 +119,27 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         return null;
     }
 
+    /**
+     * Фейк не хранит статус learn_grades: прохождение в done считается
+     * неоценённым, если для него ещё не заведена строка оценки (gradeIds).
+     * То есть graded-прохождение без строки learn_grades здесь тоже
+     * вернётся как unfinished — этого достаточно тестам старта.
+     */
+    public function findIdOfUnfinishedLearn(UserId $userId, LessonId $lessonId): ?LearnId
+    {
+        foreach ($this->items as $learn) {
+            if ($learn->userId()->equals($userId)
+                && $learn->lessonId()->value === $lessonId->value
+                && $learn->status() === \App\Domain\Learn\Enums\LearnStatus::Done
+                && !isset($this->gradeIds[$learn->id()->value])
+            ) {
+                return $learn->id();
+            }
+        }
+
+        return null;
+    }
+
     public function findByIdWithinScope(LearnId $id, array $visibleUserIds): ?Learn
     {
         $learn = $this->items[$id->value] ?? null;
@@ -128,6 +173,19 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
                     return false;
                 }
 
+                // Числовой поиск по id/lesson_id/user_id (без ФИО/названий —
+                // фейк не знает о users/lessons).
+                $search = $filter->search === null ? '' : trim($filter->search);
+                if ($search !== '' && ctype_digit($search)) {
+                    $id = (int) $search;
+                    if ($learn->id()?->value !== $id
+                        && $learn->lessonId()->value !== $id
+                        && $learn->userId()->value !== $id
+                    ) {
+                        return false;
+                    }
+                }
+
                 return true;
             },
         ));
@@ -141,11 +199,34 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         $items = array_slice($filtered, ($page - 1) * $perPage, $perPage);
 
         return new PaginatedResult(
-            items: $items,
+            items: array_map($this->toModel(...), $items),
             total: $total,
             page: $page,
             perPage: $perPage,
         );
+    }
+
+    /**
+     * Минимальная проекция доменной сущности в Eloquent-модель (с id), чтобы
+     * фейк отдавал те же элементы, что и Eloquent-репозиторий.
+     */
+    private function toModel(Learn $learn): LearnModel
+    {
+        $model = new LearnModel();
+        $model->forceFill([
+            'id'            => $learn->id()?->value,
+            'user_id'       => $learn->userId()->value,
+            'lesson_id'     => $learn->lessonId()->value,
+            'status'        => $learn->status(),
+            'status_date'   => $learn->statusDate(),
+            'schedule_date' => $learn->scheduleDate()?->value,
+            'graded_by'     => $learn->gradedBy()?->value,
+            'complete_date' => $learn->completedAt(),
+            'archived_at'   => $learn->archivedAt(),
+            'created_at'    => $learn->createdAt(),
+        ]);
+
+        return $model;
     }
 
     public function pluckArchivableIds(

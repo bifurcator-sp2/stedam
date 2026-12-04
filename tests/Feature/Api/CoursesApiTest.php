@@ -593,13 +593,67 @@ it('назначает курс ученику и возвращает назн�
     $id = $this->postJson('/api/courses', coursePayload())->json('id');
     $studentId = apiUserWithRole('student')->id;
 
-    $response = $this->postJson("/api/courses/{$id}/assignments", ['student_id' => $studentId])
+    $response = $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
         ->assertCreated();
 
-    expect($response->json('student_id'))->toBe($studentId)
-        ->and($response->json('course_id'))->toBe($id)
-        ->and((float) $response->json('completion'))->toBe(0.0)
-        ->and((float) $response->json('grade'))->toBe(0.0);
+    expect($response->json('data'))->toHaveCount(1)
+        ->and($response->json('data.0.student_id'))->toBe($studentId)
+        ->and($response->json('data.0.course_id'))->toBe($id)
+        ->and((float) $response->json('data.0.completion'))->toBe(0.0)
+        ->and((float) $response->json('data.0.grade'))->toBe(0.0);
+});
+
+it('назначает курс нескольких учеников и возвращает массив', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    $first = apiUserWithRole('student')->id;
+    $second = apiUserWithRole('student')->id;
+
+    $response = $this->postJson("/api/courses/{$id}/assignments", ['students' => [$first, $second]])
+        ->assertCreated();
+
+    expect(array_column($response->json('data'), 'student_id'))->toBe([$first, $second]);
+});
+
+it('пустой students отклоняется валидацией', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+
+    $this->postJson("/api/courses/{$id}/assignments", [])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['students']);
+
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => []])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['students']);
+});
+
+it('дубль в students отклоняется валидацией', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    $studentId = apiUserWithRole('student')->id;
+
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId, $studentId]])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['students.1']);
+});
+
+it('конфликт в батче откатывает всё назначение', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    $assigned = apiUserWithRole('student')->id;
+    $fresh = apiUserWithRole('student')->id;
+
+    // Ученик уже назначен на курс — значит батч [fresh, assigned] конфликтует.
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$assigned]])->assertCreated();
+
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$fresh, $assigned]])
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'course_already_assigned');
+
+    // Свежий ученик не должен остаться назначенным после отката.
+    $list = $this->getJson("/api/courses/{$id}/assignments")->assertOk();
+    expect(array_column($list->json('data'), 'student_id'))->toBe([$assigned]);
 });
 
 it('повторное назначение даёт 409', function () {
@@ -607,32 +661,84 @@ it('повторное назначение даёт 409', function () {
     $id = $this->postJson('/api/courses', coursePayload())->json('id');
     $studentId = apiUserWithRole('student')->id;
 
-    $this->postJson("/api/courses/{$id}/assignments", ['student_id' => $studentId])
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
         ->assertCreated();
 
-    $this->postJson("/api/courses/{$id}/assignments", ['student_id' => $studentId])
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
         ->assertStatus(409)
         ->assertJsonPath('code', 'course_already_assigned');
 });
 
-it('список назначений доступен автору', function () {
+it('список назначений доступен автору и содержит label, user и meta', function () {
     Sanctum::actingAs(apiUserWithRole('teacher'));
     $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $studentId = apiUserWithRole('student')->id;
-    $this->postJson("/api/courses/{$id}/assignments", ['student_id' => $studentId])
+    $student = apiUserWithRole('student');
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$student->id]])
         ->assertCreated();
 
     $list = $this->getJson("/api/courses/{$id}/assignments")->assertOk();
 
     expect($list->json('data'))->toHaveCount(1)
-        ->and($list->json('data.0.student_id'))->toBe($studentId);
+        ->and($list->json('data.0.student_id'))->toBe($student->id)
+        ->and($list->json('data.0.label'))->toBe('$user')
+        ->and($list->json('data.0.user.id'))->toBe($student->id)
+        ->and($list->json('data.0.user.email'))->toBe($student->email)
+        ->and(array_keys($list->json('meta')))
+        ->toBe(['current_page', 'per_page', 'has_more_pages', 'from', 'to']);
+});
+
+it('список назначений ищет ученика по id через search', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    $first = apiUserWithRole('student')->id;
+    $second = apiUserWithRole('student')->id;
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$first, $second]])
+        ->assertCreated();
+
+    $found = $this->getJson("/api/courses/{$id}/assignments?search={$first}")->assertOk();
+
+    expect(array_column($found->json('data'), 'student_id'))->toBe([$first]);
+});
+
+it('пустой search ничего не фильтрует, короткий игнорируется', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    $this->postJson("/api/courses/{$id}/assignments", [
+        'students' => [apiUserWithRole('student')->id, apiUserWithRole('student')->id],
+    ])->assertCreated();
+
+    expect($this->getJson("/api/courses/{$id}/assignments?search=")->json('data'))->toHaveCount(2)
+        ->and($this->getJson("/api/courses/{$id}/assignments?search=ab")->json('data'))->toHaveCount(2);
+});
+
+it('список назначений пагинируется по has_more_pages', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    foreach (range(1, 3) as $_) {
+        $this->postJson("/api/courses/{$id}/assignments", ['students' => [apiUserWithRole('student')->id]])
+            ->assertCreated();
+    }
+
+    $first = $this->getJson("/api/courses/{$id}/assignments?per_page=2&page=1")->assertOk();
+    expect($first->json('data'))->toHaveCount(2)
+        ->and($first->json('meta.current_page'))->toBe(1)
+        ->and($first->json('meta.per_page'))->toBe(2)
+        ->and($first->json('meta.has_more_pages'))->toBeTrue()
+        ->and($first->json('meta.from'))->toBe(1)
+        ->and($first->json('meta.to'))->toBe(2);
+
+    $second = $this->getJson("/api/courses/{$id}/assignments?per_page=2&page=2")->assertOk();
+    expect($second->json('data'))->toHaveCount(1)
+        ->and($second->json('meta.has_more_pages'))->toBeFalse()
+        ->and($second->json('meta.from'))->toBe(3)
+        ->and($second->json('meta.to'))->toBe(3);
 });
 
 it('снятие назначения возвращает 204', function () {
     Sanctum::actingAs(apiUserWithRole('teacher'));
     $id = $this->postJson('/api/courses', coursePayload())->json('id');
     $studentId = apiUserWithRole('student')->id;
-    $this->postJson("/api/courses/{$id}/assignments", ['student_id' => $studentId])
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
         ->assertCreated();
 
     $this->deleteJson("/api/courses/{$id}/assignments/{$studentId}")->assertNoContent();
@@ -656,8 +762,8 @@ it('студент видит только назначенный ему кур�
         ->json('id');
 
     $student = apiUserWithRole('student');
-    $this->postJson("/api/courses/{$own}/assignments", ['student_id' => $student->id])->assertCreated();
-    $this->postJson("/api/courses/{$systemId}/assignments", ['student_id' => $student->id])->assertCreated();
+    $this->postJson("/api/courses/{$own}/assignments", ['students' => [$student->id]])->assertCreated();
+    $this->postJson("/api/courses/{$systemId}/assignments", ['students' => [$student->id]])->assertCreated();
 
     Sanctum::actingAs($student);
 
@@ -692,7 +798,7 @@ it('родитель видит и открывает курсы своих де
     $courseId = $this->postJson('/api/courses', coursePayload())->json('id');
 
     $student = apiUserWithRole('student');
-    $this->postJson("/api/courses/{$courseId}/assignments", ['student_id' => $student->id])->assertCreated();
+    $this->postJson("/api/courses/{$courseId}/assignments", ['students' => [$student->id]])->assertCreated();
 
     $parent = apiUserWithRole('parent');
     linkParent($parent->id, $student->id);
@@ -750,7 +856,7 @@ it('пересчёт по всем ученикам синхронный и во
 
     foreach ([1, 2] as $_) {
         $studentId = apiUserWithRole('student')->id;
-        $this->postJson("/api/courses/{$id}/assignments", ['student_id' => $studentId])
+        $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
             ->assertCreated();
     }
 
@@ -772,7 +878,7 @@ it('пересчёт по ученику возвращает назначени
     Sanctum::actingAs(apiUserWithRole('teacher'));
     $id = $this->postJson('/api/courses', coursePayload())->json('id');
     $studentId = apiUserWithRole('student')->id;
-    $this->postJson("/api/courses/{$id}/assignments", ['student_id' => $studentId])
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
         ->assertCreated();
 
     $this->postJson("/api/courses/{$id}/assignments/{$studentId}/recalculate")

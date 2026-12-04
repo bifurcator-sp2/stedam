@@ -7,11 +7,13 @@ namespace App\Infrastructure\Persistence\Repositories;
 use App\Application\Learn\DTOs\LearnListFilter;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Shared\Pagination\PaginatedResult;
+use App\Enums\LearnGradeStatus;
 use App\Domain\Learn\Entities\Learn as LearnEntity;
 use App\Domain\Learn\Enums\LearnStatus;
 use App\Domain\Learn\Exceptions\LearnNotFound;
 use App\Domain\Learn\ValueObjects\Grade;
 use App\Domain\Learn\ValueObjects\LearnAnswers;
+use App\Domain\Learn\ValueObjects\LearnGradeId;
 use App\Domain\Learn\ValueObjects\LearnId;
 use App\Domain\Learn\ValueObjects\LearnQuestions;
 use App\Domain\Learn\ValueObjects\LessonId;
@@ -19,8 +21,11 @@ use App\Domain\Learn\ValueObjects\ScheduleDate;
 use App\Domain\Learn\ValueObjects\SnapshotHash;
 use App\Domain\Learn\ValueObjects\UserId;
 use App\Models\Learn as LearnModel;
+use App\Models\LearnGrade as LearnGradeModel;
+use App\Models\User;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Eloquent-реализация репозитория Прохождений.
@@ -30,6 +35,9 @@ use DateTimeZone;
  */
 final class EloquentLearnRepository implements LearnRepositoryInterface
 {
+    /** Последняя оценка прохождения (learn_grades) — источник grade/pre_grade. */
+    private const GRADE_RELATION = 'latestGrade';
+
     private DateTimeZone $tz;
 
     public function __construct()
@@ -85,9 +93,8 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
         $model->status_date     = $learn->statusDate();
         $model->schedule_date   = $learn->scheduleDate()?->value;
         $model->started_at      = $learn->startedAt();
-        $model->score           = $learn->grade()?->value;
         $model->graded_by       = $learn->gradedBy()?->value;
-        $model->answers         = $learn->answers()->toArray();
+        $model->answers         = $this->answersToPersist($learn);
         $model->questions       = $learn->questions()->toArray();
         $model->complete_date   = $learn->completedAt();
         $model->archived_at     = $learn->archivedAt();
@@ -101,7 +108,7 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
 
     public function getById(LearnId $id): LearnEntity
     {
-        $model = LearnModel::query()->find($id->value);
+        $model = LearnModel::query()->with(self::GRADE_RELATION)->find($id->value);
 
         if ($model === null) {
             throw new LearnNotFound("Learn {$id->value} not found");
@@ -117,6 +124,7 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
         }
 
         $model = LearnModel::query()
+            ->with(self::GRADE_RELATION)
             ->where('id', $id->value)
             ->whereIn('user_id', $visibleUserIds)
             ->first();
@@ -153,18 +161,120 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
             $query->where('created_at', '<=', $filter->dateTo);
         }
 
+        $this->applySearch($query, $filter->search);
+
         $perPage = max(1, min($filter->perPage, 100));
         $page = max(1, $filter->page);
 
         $total = (clone $query)->count();
-        $models = $query->forPage($page, $perPage)->get();
+        $models = $query->with(['user.userData', 'lesson.taxonomies:id', self::GRADE_RELATION])->forPage($page, $perPage)->get();
 
         return new PaginatedResult(
-            items: array_map(fn (LearnModel $m): LearnEntity => $this->toEntity($m), $models->all()),
+            items: $models->all(),
             total: $total,
             page: $page,
             perPage: $perPage,
         );
+    }
+
+    /**
+     * Приоритетный поиск по learns (внутри уже заданного scope):
+     *
+     *   1. search — целое число и есть совпадения по id learns / lessons /
+     *      learns.user_id → расширенный числовой фильтр;
+     *   2. иначе — по ФИО/email владельца (user_data + users.name);
+     *   3. иначе — по title/description урока (по словам, все слова обязательны).
+     *
+     * Пустой результат на шаге 1 не оставляет список пустым: переходим
+     * к следующей интерпретации.
+     *
+     * @param Builder<LearnModel> $query
+     */
+    private function applySearch(Builder $query, ?string $search): void
+    {
+        $term = $search === null ? '' : trim($search);
+        if ($term === '') {
+            return;
+        }
+
+        if (preg_match('/^\d{1,18}$/', $term) === 1) {
+            $id = (int) $term;
+
+            $matched = (clone $query)
+                ->where(fn (Builder $q) => $q
+                    ->where('id', $id)
+                    ->orWhere('lesson_id', $id)
+                    ->orWhere('user_id', $id))
+                ->exists();
+
+            if ($matched) {
+                $query->where(fn (Builder $q) => $q
+                    ->where('id', $id)
+                    ->orWhere('lesson_id', $id)
+                    ->orWhere('user_id', $id));
+
+                return;
+            }
+        }
+
+        $userIds = $this->userIdsMatchingTerm($term);
+        if ($userIds !== []) {
+            $query->whereIn('user_id', $userIds);
+
+            return;
+        }
+
+        $this->applyLessonTitleSearch($query, $term);
+    }
+
+    /**
+     * Id пользователей, у которых имя/фамилия/отчество/email/name
+     * содержат поисковый термин.
+     *
+     * @return list<int>
+     */
+    private function userIdsMatchingTerm(string $term): array
+    {
+        $like = '%'.$term.'%';
+
+        return User::query()
+            ->where(fn (Builder $q) => $q
+                ->where('name', 'ILIKE', $like)
+                ->orWhere('email', 'ILIKE', $like)
+                ->orWhereHas('userData', fn (Builder $d) => $d
+                    ->where('first_name', 'ILIKE', $like)
+                    ->orWhere('last_name', 'ILIKE', $like)
+                    ->orWhere('middle_name', 'ILIKE', $like)))
+            ->pluck('id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Поиск по title/description урока. Каждое слово ищется как подстрока
+     * хотя бы в одном из полей (AND между словами, OR между полями).
+     *
+     * @param Builder<LearnModel> $query
+     */
+    private function applyLessonTitleSearch(Builder $query, string $term): void
+    {
+        $words = array_values(array_filter(
+            preg_split('/\s+/u', $term) ?: [],
+            static fn (string $w): bool => $w !== '',
+        ));
+
+        if ($words === []) {
+            return;
+        }
+
+        $query->whereHas('lesson', function (Builder $lesson) use ($words): void {
+            foreach ($words as $word) {
+                $like = '%'.$word.'%';
+                $lesson->where(fn (Builder $l) => $l
+                    ->where('title', 'ILIKE', $like)
+                    ->orWhere('description', 'ILIKE', $like));
+            }
+        });
     }
 
     public function findActiveByUserAndLesson(UserId $userId, LessonId $lessonId): ?LearnEntity
@@ -177,9 +287,43 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
             ->whereNull('archived_at')
             ->whereNotIn('status', [LearnStatus::Graded->value])
             ->orderByDesc('id')
+            ->with(self::GRADE_RELATION)
             ->first();
 
         return $model === null ? null : $this->toEntity($model);
+    }
+
+    public function findIdOfUnfinishedLearn(UserId $userId, LessonId $lessonId): ?LearnId
+    {
+        $learnId = LearnModel::query()
+            ->where('user_id', $userId->value)
+            ->where('lesson_id', $lessonId->value)
+            ->where('status', LearnStatus::Done->value)
+            ->whereDoesntHave(
+                self::GRADE_RELATION,
+                static fn (Builder $grade) => $grade->where('status', LearnGradeStatus::Graded->value),
+            )
+            ->orderByDesc('id')
+            ->value('id');
+
+        return $learnId === null ? null : new LearnId((int) $learnId);
+    }
+
+    public function findGradeIdByLearnId(LearnId $learnId): ?LearnGradeId
+    {
+        $gradeId = LearnGradeModel::query()
+            ->where('learn_id', $learnId->value)
+            ->orderByDesc('id')
+            ->value('id');
+
+        return $gradeId === null ? null : new LearnGradeId((int) $gradeId);
+    }
+
+    public function ensureGradeRow(LearnId $learnId): LearnGradeId
+    {
+        $grade = LearnGradeModel::query()->firstOrCreate(['learn_id' => $learnId->value]);
+
+        return new LearnGradeId((int) $grade->id);
     }
 
     /**
@@ -246,6 +390,19 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
 
     // ==================== Маппинг ====================
 
+    /**
+     * learns.answers к записи.
+     *
+     * LearnAnswers хранит сырые блоки-штрихи в исходном виде, поэтому
+     * маппинг — это просто toArray() без пересборки структуры.
+     *
+     * @return array<mixed>
+     */
+    private function answersToPersist(LearnEntity $learn): array
+    {
+        return $learn->answers()->toArray();
+    }
+
     private function toEntity(LearnModel $model): LearnEntity
     {
         return LearnEntity::reconstitute(
@@ -256,8 +413,8 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
             snapshot: $model->lesson_snapshot !== null
                 ? new SnapshotHash($model->lesson_snapshot)
                 : null,
-            grade: $model->score !== null
-                ? new Grade((float) $model->score)
+            grade: $model->latestGrade?->grade !== null
+                ? new Grade((float) $model->latestGrade->grade)
                 : null,
             gradedBy: $model->graded_by !== null
                 ? new UserId($model->graded_by)

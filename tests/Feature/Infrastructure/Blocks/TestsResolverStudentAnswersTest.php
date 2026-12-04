@@ -215,6 +215,37 @@ class TestsResolverStudentAnswersTest extends TestCase
         $this->assertSame(234, $snapshot['blocks'][1]['student_answer']['height']);
     }
 
+    /**
+     * В начале урока стоят не-задания с текстом в настройках (например, теория),
+     * а сами задания идут дальше. Позиционные ответы должны попасть в задания,
+     * а не в первые блоки: сдвиг курсора позиционных ответов идёт по порядку
+     * заданий, а не по порядку блоков.
+     */
+    public function test_positional_answers_skip_non_task_blocks_at_the_start(): void
+    {
+        $resolver = $this->resolver();
+
+        $snapshot = [
+            'blocks' => [
+                ['order' => 0, 'is_test' => false, 'settings' => $this->taskSettings('theory1', '')],
+                ['order' => 1, 'is_test' => false, 'settings' => $this->taskSettings('theory2', '')],
+                ['order' => 2, 'is_test' => true, 'is_proc' => true, 'settings' => []],
+                ['order' => 3, 'is_test' => true, 'is_proc' => true, 'settings' => []],
+            ],
+        ];
+        $answers = [
+            $this->whiteboardAnswer([$this->stroke('a')], 846, 250),
+            $this->whiteboardAnswer([$this->stroke('b')], 846, 250),
+        ];
+
+        $resolver->fillStudentAnswers($snapshot, $answers);
+
+        $this->assertArrayNotHasKey('student_answer', $snapshot['blocks'][0]);
+        $this->assertArrayNotHasKey('student_answer', $snapshot['blocks'][1]);
+        $this->assertSame('a', $snapshot['blocks'][2]['student_answer']['strokeBlocks'][0]['id']);
+        $this->assertSame('b', $snapshot['blocks'][3]['student_answer']['strokeBlocks'][0]['id']);
+    }
+
     public function test_stroke_answer_survives_extract_stage(): void
     {
         $resolver = $this->resolver();

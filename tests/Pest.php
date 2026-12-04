@@ -45,8 +45,8 @@ if (!function_exists('domainSnapshot')) {
 if (!function_exists('domainQuestions')) {
     /**
      * LearnQuestions с заданиями по заданным индексам (по умолчанию — [1]).
-     * Индексы заданий должны совпадать с индексами изображений-ответов
-     * (answerImages()) — это ключевой инвариант §8.1.
+     * Индексы заданий должны совпадать с индексами ответов-штрихов
+     * (strokeAnswers()) — это ключевой инвариант §8.1.
      */
     function domainQuestions(int ...$indices): \App\Domain\Learn\ValueObjects\LearnQuestions
     {
@@ -70,28 +70,33 @@ if (!function_exists('domainQuestions')) {
     }
 }
 
-if (!function_exists('answerImages')) {
+if (!function_exists('strokeAnswers')) {
     /**
-     * LearnAnswers с единственным изображением-ответом по индексу.
+     * LearnAnswers с единственным ответом-штрихами по индексу задания.
      */
-    function answerImages(int $index = 1): \App\Domain\Learn\ValueObjects\LearnAnswers
+    function strokeAnswers(int $index = 1): \App\Domain\Learn\ValueObjects\LearnAnswers
     {
-        return \App\Domain\Learn\ValueObjects\LearnAnswers::fromImages([
-            new \App\Domain\Learn\ValueObjects\AnswerImage($index, "answers/{$index}.webp"),
-        ]);
+        return \App\Domain\Learn\ValueObjects\LearnAnswers::fromArray([strokeAnswer($index)]);
     }
 }
 
-if (!function_exists('rawAnswer')) {
+if (!function_exists('strokeAnswer')) {
     /**
-     * Сырой ответ-картинка для action-тестов.
+     * Сырой блок-ответ whiteboard для заданного индекса задания.
+     *
+     * @return array{index: int, version: int, strokes: list<array<string, mixed>>, whiteboard_width: int, whiteboard_height: int}
      */
-    function rawAnswer(int $index = 1): \App\Application\Learn\DTOs\RawAnswer
+    function strokeAnswer(int $index = 1): array
     {
-        return new \App\Application\Learn\DTOs\RawAnswer(
-            $index,
-            \Illuminate\Http\UploadedFile::fake()->image("answer_{$index}.png", 200, 200),
-        );
+        return [
+            'index'            => $index,
+            'version'          => 1,
+            'strokes'          => [
+                ['id' => "s_{$index}", 'points' => [['x' => 1.0, 'y' => 2.0]]],
+            ],
+            'whiteboard_width'  => 854,
+            'whiteboard_height' => 314,
+        ];
     }
 }
 

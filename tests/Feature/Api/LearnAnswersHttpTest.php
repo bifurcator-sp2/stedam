@@ -5,9 +5,7 @@ declare(strict_types=1);
 use App\Models\Lesson;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Role;
 
@@ -78,9 +76,7 @@ function httpLesson(User $owner): Lesson
     return $lesson;
 }
 
-it('student saves images and teacher sees them as {index,url} after grading', function () {
-    Storage::fake('s3_public');
-
+it('student autosaves strokes and they persist through done + grading', function () {
     $teacher = httpRoleUser('teacher');
     $student = httpRoleUser('student');
     httpRelate($teacher, $student);
@@ -94,34 +90,40 @@ it('student saves images and teacher sees them as {index,url} after grading', fu
     $learnId = $start->json('id');
     expect($learnId)->toBeInt();
 
-    // Автосохранение изображений (multipart).
-    $this->post("/api/learns/{$learnId}/answers", [
-        '_method' => 'PATCH',
-        'answers' => [
-            ['index' => 1, 'img' => UploadedFile::fake()->image('a1.png', 400, 300)],
-            ['index' => 2, 'img' => UploadedFile::fake()->image('a2.png', 400, 300)],
-        ],
-    ], ['Accept' => 'application/json'])->assertOk();
+    $answers = [
+        strokeAnswer(1),
+        strokeAnswer(2),
+    ];
 
-    // Завершение (без новых файлов — берёт автосохранённые).
+    // Автосохранение штрихов.
+    $this->patchJson('/api/learn/save', [
+        'learn_id' => $learnId,
+        'answers'  => $answers,
+    ])->assertOk();
+
+    // Завершение (без новых ответов — берёт автосохранённые).
     $this->postJson("/api/learns/{$learnId}/done")
         ->assertOk()
         ->assertJsonPath('status', 'done');
 
-    // Учитель видит ответы детей с url.
+    // Оценка не должна терять штрихи.
     Sanctum::actingAs($teacher);
+    $this->postJson("/api/learns/{$learnId}/grade", ['grade' => 0.75])
+        ->assertOk();
+
+    // Учитель видит ответы детей — сырые блоки-штрихи.
     $res = $this->getJson("/api/learns/{$learnId}")->assertOk();
 
-    $answers = $res->json('answers');
-    expect($answers)->toHaveCount(2)
-        ->and($answers[0])->toHaveKeys(['index', 'url'])
-        ->and($answers[0]['index'])->toBe(1)
-        ->and($answers[0]['url'])->toContain('answers/')
-        ->and($answers[0]['url'])->toContain('/1.webp')
-        ->and($answers[1]['index'])->toBe(2);
+    $returned = $res->json('answers');
+    expect($returned)->toHaveCount(2)
+        ->and($returned[0]['index'])->toBe(1)
+        ->and($returned[1]['index'])->toBe(2)
+        ->and($returned[0]['strokes'])->toBe($answers[0]['strokes']);
 
-    // Файлы реально лежат в публичном хранилище.
-    Storage::disk('s3_public')->assertExists("answers/".str_pad((string) ($learnId % 1000), 3, '0', STR_PAD_LEFT)."/{$learnId}/1.webp");
+    // Штрихи реально лежат в learns.answers — не затёрты оценкой.
+    $stored = json_decode((string) DB::table('learns')->where('id', $learnId)->value('answers'), true);
+    expect($stored[0]['index'])->toBe(1)
+        ->and($stored[0]['strokes'])->toBe($answers[0]['strokes']);
 });
 
 it('done stores strokes sent with the request into learns.answers', function () {

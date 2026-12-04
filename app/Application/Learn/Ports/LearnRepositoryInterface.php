@@ -8,6 +8,7 @@ use App\Application\Learn\DTOs\LearnListFilter;
 use App\Application\Shared\Pagination\PaginatedResult;
 use App\Domain\Learn\Entities\Learn;
 use App\Domain\Learn\Enums\LearnStatus;
+use App\Domain\Learn\ValueObjects\LearnGradeId;
 use App\Domain\Learn\ValueObjects\LearnId;
 use App\Domain\Learn\ValueObjects\LessonId;
 use App\Domain\Learn\ValueObjects\UserId;
@@ -48,8 +49,11 @@ interface LearnRepositoryInterface
     /**
      * Постраничный список прохождений владельцев из scope.
      *
+     * Элементы — Eloquent-модели App\Models\Learn с загруженным `user`:
+     * список отдаётся «тонкой» проекцией, где нужен владелец прохождения.
+     *
      * @param list<int> $visibleUserIds
-     * @return PaginatedResult<Learn>
+     * @return PaginatedResult<\App\Models\Learn>
      */
     public function listWithinScope(array $visibleUserIds, LearnListFilter $filter): PaginatedResult;
 
@@ -58,6 +62,32 @@ interface LearnRepositoryInterface
      * Нужно для идемпотентности StartLearnAction.
      */
     public function findActiveByUserAndLesson(UserId $userId, LessonId $lessonId): ?Learn;
+
+    /**
+     * Id прохождения (status = done) по паре user+lesson, которое ещё не
+     * оценено: строки learn_grades нет либо её status ≠ graded.
+     * null — такого прохождения нет.
+     *
+     * Нужно для старта: повторный «Начать» по отправленному на проверку
+     * уроку уводит клиента к результату (/grade/{learnId}), а не создаёт
+     * новое прохождение.
+     */
+    public function findIdOfUnfinishedLearn(UserId $userId, LessonId $lessonId): ?LearnId;
+
+    /**
+     * Id последней оценки (learn_grades) конкретного прохождения. null — строки нет.
+     *
+     * Нужно после отправки на проверку: клиент уходит на /grade/{id}
+     * (LearnController::markDone → RedirectConflict).
+     */
+    public function findGradeIdByLearnId(LearnId $learnId): ?LearnGradeId;
+
+    /**
+     * Заводит строку оценки (learn_grades) для прохождения, если её ещё нет,
+     * и возвращает её id. Нужно при переходе в done: клиент уходит на
+     * /grade/{id} сразу, а оценщик пишет в ту же строку (updateOrCreate).
+     */
+    public function ensureGradeRow(LearnId $learnId): LearnGradeId;
 
     /**
      * Резервирует id из последовательности learns (SELECT nextval) БЕЗ INSERT.

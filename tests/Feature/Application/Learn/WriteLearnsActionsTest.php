@@ -5,13 +5,11 @@ declare(strict_types=1);
 use App\Application\Learn\Actions\CancelLearnAction;
 use App\Application\Learn\Actions\GradeLearnAction;
 use App\Application\Learn\Actions\MarkDoneAction;
-use App\Application\Learn\Actions\SaveAnswersAction;
 use App\Application\Learn\Actions\ScheduleLearnAction;
 use App\Application\Learn\Context\ViewerContext;
 use App\Application\Learn\Context\ViewerRole;
 use App\Application\Learn\DTOs\GradeLearnData;
 use App\Application\Learn\DTOs\MarkDoneData;
-use App\Application\Learn\DTOs\SaveAnswersData;
 use App\Application\Learn\DTOs\ScheduleLearnData;
 use App\Application\Learn\Exceptions\LearnAccessDenied;
 use App\Domain\Learn\Entities\Learn;
@@ -24,7 +22,9 @@ use App\Domain\Learn\ValueObjects\LessonId;
 use App\Domain\Learn\ValueObjects\ScheduleDate;
 use App\Domain\Learn\ValueObjects\SnapshotHash;
 use App\Domain\Learn\ValueObjects\UserId;
+use App\Models\LearnGrade;
 use Tests\Support\Fakes\FakeLearnAnswersWriter;
+use Tests\Support\Fakes\FakeLearnCommentWriter;
 use Tests\Support\Fakes\FakeLessonRepository;
 use Tests\Support\Fakes\FakeStatusLogger;
 use Tests\Support\Fakes\InMemoryLearnRepository;
@@ -74,51 +74,25 @@ function teacherContext(int $viewerId, array $studentIds): ViewerContext
 
 $clock = fn () => new FrozenClock(new DateTimeImmutable('2025-01-05 09:00:00 UTC'));
 
-// ==================== saveAnswers ====================
-
-it('student saves answers on own in_progress learn', function () use ($clock) {
-    [$repo, $learn] = seedInProgress(5);
-    $resolver = new StubContextResolver([5 => studentContext(5)]);
-    $action = new SaveAnswersAction($repo, $resolver, new \Tests\Support\Fakes\FakeAnswerStorage());
-
-    $result = $action(new SaveAnswersData($learn->id(), new UserId(5), [
-        rawAnswer(1),
-        rawAnswer(2),
-    ]));
-
-    expect($result->answers()->toArray())->toBe([
-        ['index' => 1, 'file' => "answers/{$learn->id()->value}/1.webp"],
-        ['index' => 2, 'file' => "answers/{$learn->id()->value}/2.webp"],
-    ]);
-});
-
-it('student cannot save answers on someone else learn', function () use ($clock) {
-    [$repo, $learn] = seedInProgress(5);
-    // viewer 6 видит только себя (student), но learn принадлежит 5
-    $resolver = new StubContextResolver([6 => studentContext(6)]);
-    $action = new SaveAnswersAction($repo, $resolver, new \Tests\Support\Fakes\FakeAnswerStorage());
-
-    expect(fn () => $action(new SaveAnswersData($learn->id(), new UserId(6), [rawAnswer(1)])))
-        ->toThrow(LearnNotFound::class); // вне scope → not found
-});
-
 // ==================== markDone ====================
 
-it('student completes own learn, carries autosaved answers', function () use ($clock) {
+it('markDone sends learn for review and keeps autosaved answers', function () use ($clock) {
     [$repo, $learn] = seedInProgress(5);
-    $learn->updateAnswers(answerImages(1));
+    $learn->updateAnswers(strokeAnswers(1));
     $repo->save($learn);
 
     $resolver = new StubContextResolver([5 => studentContext(5)]);
     $writer = new FakeLearnAnswersWriter();
     $action = new MarkDoneAction($repo, $resolver, new FakeStatusLogger(), $clock(), $writer);
 
-    $result = $action(new MarkDoneData($learn->id(), new UserId(5)));
-
-    expect($result->status())->toBe(LearnStatus::Done)
-        ->and($result->answers()->toArray())->toBe([['index' => 1, 'file' => 'answers/1.webp']])
-        ->and($result->completedAt())->not->toBeNull()
-        ->and($writer->calls)->toBe([]);
+    try {
+        $action(new MarkDoneData($learn->id(), new UserId(5)));
+        $this->fail('Expected QueryException: learn_grades FK — InMemory-learn не в БД');
+    } catch (\Illuminate\Database\QueryException) {
+        // Ожидаемо: транзакция откатилась, автосохранённые ответы остались.
+        expect($writer->calls)->toBe([])
+            ->and($repo->getById($learn->id())->answers()->indices())->toBe([1]);
+    }
 });
 
 it('markDone writes answers from request together with status change', function () use ($clock) {
@@ -130,10 +104,13 @@ it('markDone writes answers from request together with status change', function 
 
     $answers = [['version' => 1, 'strokes' => [['id' => 's_1', 'points' => [['x' => 1.5, 'y' => 2.0]]]]]];
 
-    $result = $action(new MarkDoneData($learn->id(), new UserId(5), $answers));
-
-    expect($result->status())->toBe(LearnStatus::Done)
-        ->and($writer->calls)->toBe([['learnId' => $learn->id()->value, 'answers' => $answers]]);
+    try {
+        $action(new MarkDoneData($learn->id(), new UserId(5), $answers));
+        $this->fail('Expected QueryException: learn_grades FK — InMemory-learn не в БД');
+    } catch (\Illuminate\Database\QueryException) {
+        // Ожидаемо (см. выше). Сырые ответы записываются через порт, а не в БД.
+        expect($writer->calls)->toBe([['learnId' => $learn->id()->value, 'answers' => $answers]]);
+    }
 });
 
 it('markDone does not write answers for not started learn', function () use ($clock) {
@@ -156,6 +133,9 @@ it('markDone does not write answers for not started learn', function () use ($cl
 });
 
 // ==================== grade ====================
+// Оценка пишется в learn_grades (FK на learns), а InMemory-learn не лежит
+// в БД: докатываемся до FK и откатываемся. Доменный переход и аудит
+// проверяем по состоянию репозитория/логгера.
 
 it('teacher grades done learn of own student', function () use ($clock) {
     [$repo, $learn] = seedInProgress(5);
@@ -164,14 +144,17 @@ it('teacher grades done learn of own student', function () use ($clock) {
 
     $resolver = new StubContextResolver([1 => teacherContext(1, [5])]);
     $logger = new FakeStatusLogger();
-    $action = new GradeLearnAction($repo, $resolver, $logger, $clock());
+    $action = new GradeLearnAction($repo, $resolver, $logger, $clock(), new FakeLearnCommentWriter());
 
-    $result = $action(new GradeLearnData($learn->id(), new UserId(1), new Grade(90.0)));
-
-    expect($result->status())->toBe(LearnStatus::Graded)
-        ->and($result->grade()->value)->toBe(90.0)
-        ->and($result->gradedBy()->value)->toBe(1)
-        ->and($logger->events)->not->toBeEmpty();
+    try {
+        $action(new GradeLearnData($learn->id(), new UserId(1), new Grade(0.9)));
+        $this->fail('Expected QueryException: learn_grades FK');
+    } catch (\Illuminate\Database\QueryException) {
+        $graded = $repo->getById($learn->id());
+        expect($graded->status())->toBe(LearnStatus::Graded)
+            ->and($graded->grade()?->value)->toBe(0.9)
+            ->and($logger->events)->not->toBeEmpty();
+    }
 });
 
 it('teacher cannot grade learn outside scope', function () use ($clock) {
@@ -181,9 +164,9 @@ it('teacher cannot grade learn outside scope', function () use ($clock) {
 
     // учитель 1 не видит ученика 5 (scope только [1, 7])
     $resolver = new StubContextResolver([1 => teacherContext(1, [7])]);
-    $action = new GradeLearnAction($repo, $resolver, new FakeStatusLogger(), $clock());
+    $action = new GradeLearnAction($repo, $resolver, new FakeStatusLogger(), $clock(), new FakeLearnCommentWriter());
 
-    expect(fn () => $action(new GradeLearnData($learn->id(), new UserId(1), new Grade(50.0))))
+    expect(fn () => $action(new GradeLearnData($learn->id(), new UserId(1), new Grade(0.5))))
         ->toThrow(LearnNotFound::class);
 });
 

@@ -7,9 +7,14 @@ use App\Application\Learn\Context\ViewerContext;
 use App\Application\Learn\Context\ViewerRole;
 use App\Application\Learn\DTOs\StartLearnData;
 use App\Application\Learn\Exceptions\LessonNotFound;
+use App\Domain\Learn\Entities\Learn;
 use App\Domain\Learn\Enums\LearnStatus;
+use App\Domain\Learn\ValueObjects\Grade;
+use App\Domain\Learn\ValueObjects\LearnAnswers;
 use App\Domain\Learn\ValueObjects\LessonId;
+use App\Domain\Learn\ValueObjects\SnapshotHash;
 use App\Domain\Learn\ValueObjects\UserId;
+use App\Domain\Shared\Exceptions\RedirectConflict;
 use Tests\Support\Fakes\FakeLearnQuestionsBuilder;
 use Tests\Support\Fakes\FakeLessonRepository;
 use Tests\Support\Fakes\FakeSnapshotResolver;
@@ -143,4 +148,48 @@ it('reserves learn id before generating questions (seed by learnId)', function (
 
     // learnId, который сид задач использовал, совпадает с id сохранённого прохождения.
     expect($seenSeedLearnId)->toBe($learn->id()->value);
+});
+
+it('redirects to grade page when learn is done but not graded yet', function () {
+    [$action, $learns, $lessons] = makeStartLearnAction();
+    $lessons->add(10);
+
+    $finished = $learns->insert(Learn::startNow(
+        userId: new UserId(1),
+        lessonId: new LessonId(10),
+        snapshot: new SnapshotHash(str_repeat('a', 64)),
+        questions: domainQuestions(),
+        now: new DateTimeImmutable('2025-01-01 12:00:00 UTC'),
+    )->withId($learns->reserveId()));
+    $finished->markDone(LearnAnswers::empty(), new DateTimeImmutable('2025-01-02 12:00:00 UTC'));
+    $learns->save($finished);
+
+    try {
+        $action(new StartLearnData(new UserId(1), new LessonId(10)));
+        $this->fail('Expected RedirectConflict');
+    } catch (RedirectConflict $e) {
+        expect($e->to)->toBe('/grade/'.$finished->id()->value);
+    }
+});
+
+it('starts a new learn when previous one is already graded', function () {
+    [$action, $learns, $lessons] = makeStartLearnAction();
+    $lessons->add(10);
+
+    $finished = $learns->insert(Learn::startNow(
+        userId: new UserId(1),
+        lessonId: new LessonId(10),
+        snapshot: new SnapshotHash(str_repeat('a', 64)),
+        questions: domainQuestions(),
+        now: new DateTimeImmutable('2025-01-01 12:00:00 UTC'),
+    )->withId($learns->reserveId()));
+    $finished->markDone(LearnAnswers::empty(), new DateTimeImmutable('2025-01-02 12:00:00 UTC'));
+    $finished->markGraded(new Grade(0.5), null, new DateTimeImmutable('2025-01-03 12:00:00 UTC'));
+    $learns->save($finished);
+    $learns->ensureGradeRow($finished->id());
+
+    $learn = $action(new StartLearnData(new UserId(1), new LessonId(10)));
+
+    expect($learn->id()->value)->not->toBe($finished->id()->value)
+        ->and($learn->status())->toBe(LearnStatus::InProgress);
 });

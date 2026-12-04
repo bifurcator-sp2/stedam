@@ -13,7 +13,7 @@ use App\Domain\Learn\ValueObjects\QuestionItem;
 /**
  * Фейк генератора заданий: возвращает фиксированный набор по lessonId.
  *
- * По умолчанию — одно задание с index=1 (совпадает с answerImages()).
+ * По умолчанию — одно задание с index=1 (совпадает с strokeAnswers()).
  * Можно задать свой набор через ->withQuestions() или полностью
  * переопределить фабрику ответов через ->withFactory().
  *

@@ -18,6 +18,7 @@ use App\Application\Learn\Ports\StatusLoggerInterface;
 use App\Application\Shared\Clock;
 use App\Domain\Learn\Entities\Learn;
 use App\Domain\Learn\ValueObjects\LearnQuestions;
+use App\Domain\Shared\Exceptions\RedirectConflict;
 
 final readonly class StartLearnAction
 {
@@ -48,9 +49,23 @@ final readonly class StartLearnAction
             );
         }
 
+        // 3. Урок уже отправлен на проверку (done, но ещё не graded) —
+        //    новое прохождение не создаём, клиента уводим на страницу
+        //    результата по id прохождения.
+        $unfinishedLearnId = $this->learns->findIdOfUnfinishedLearn(
+            $data->userId,
+            $data->lessonId,
+        );
+        if ($unfinishedLearnId !== null) {
+            throw new RedirectConflict(
+                "/grade/{$unfinishedLearnId->value}",
+                "Lesson {$data->lessonId->value} is awaiting grade",
+            );
+        }
+
         $now = $this->clock->now();
 
-        // 3. Идемпотентность: если есть активное прохождение — работать с ним.
+        // 4. Идемпотентность: если есть активное прохождение — работать с ним.
         $existing = $this->learns->findActiveByUserAndLesson(
             $data->userId,
             $data->lessonId,

@@ -27,8 +27,10 @@ use App\Domain\RequestedActions\Exceptions\AlreadyStudentOfTeacherException;
 use App\Domain\RequestedActions\Exceptions\ConcurrentModificationException;
 use App\Domain\RequestedActions\Exceptions\NotAConsumerException;
 use App\Domain\RequestedActions\Exceptions\RequestedActionAlreadyClosedException;
+use App\Domain\RequestedActions\Exceptions\RequestedActionAlreadyExistsException;
 use App\Domain\RequestedActions\Exceptions\RequestedActionDomainException;
 use App\Domain\RequestedActions\Exceptions\RequestedActionNotFoundException;
+use App\Domain\Shared\Exceptions\RedirectConflict;
 use App\Http\Middleware\EnsureEmailIsVerified;
 use App\Http\Middleware\ImpersonateFromHeader;
 use App\Http\Middleware\SetLocale;
@@ -77,6 +79,19 @@ return Application::configure(basePath: dirname(__DIR__))
     // в app/Listeners, поэтому слушатель CommandStarting подключается явно
     // в AppServiceProvider::boot().
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Универсальный конфликт с указанием, куда уйти клиенту:
+        // 409 + заголовок X-Redirect-To. Путь читает фронт и передаёт
+        // своему роутеру.
+        $exceptions->render(function (RedirectConflict $e) {
+            return response('', 409)->header('X-Redirect-To', $e->to);
+        });
+
+        // RedirectConflict — штатный сценарий бизнес-логики, а не ошибка:
+        // в логи не пишем (иначе каждый 409 засоряет error-лог).
+        $exceptions->dontReport([
+            RedirectConflict::class,
+        ]);
+
         // Application-исключения контекста Learn → HTTP.
         $exceptions->render(function (LearnNotFound $e) {
             return response()->json(['message' => $e->getMessage()], 404);
@@ -151,6 +166,8 @@ return Application::configure(basePath: dirname(__DIR__))
             ConcurrentModificationException::class => [409, 'CONCURRENT_MODIFICATION'],
             // 409 — форма запроса не нужна: уже ученик этого преподавателя
             AlreadyStudentOfTeacherException::class => [409, 'ALREADY_STUDENT_OF_TEACHER'],
+            // 409 — уже есть активная заявка этого типа
+            RequestedActionAlreadyExistsException::class => [409, 'REQUESTED_ACTION_ALREADY_EXISTS'],
             // 422 — доменные ошибки валидации ввода
             RequestedActionDomainException::class => [422, 'REQUESTED_ACTION_INVALID'],
         ];
@@ -169,6 +186,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 // 409 «уже ученик» несёт данные преподавателя для фронта.
                 if ($e instanceof AlreadyStudentOfTeacherException) {
                     $payload['user'] = ['id' => $e->teacherId, 'name' => $e->teacherName];
+                }
+
+                // 409 «уже есть заявка» — расшифровка токена `$user`: фронт
+                // подставляет его ссылкой и рисует по нему кнопки действий.
+                if ($e instanceof RequestedActionAlreadyExistsException) {
+                    $payload['user'] = ['id' => $e->userId, 'name' => $e->userName];
                 }
 
                 return response()->json($payload, $status);

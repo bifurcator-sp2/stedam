@@ -24,7 +24,6 @@ return new class extends Migration
             // Данные
             $table->jsonb('lesson')->nullable(); // храним снапшот или состояние
             $table->timestampTz('complete')->nullable()->index(); // время завершения
-            $table->float('score')->default(0)->index(); // оценка/баллы
 
             $table->timestampsTz();
 

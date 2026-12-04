@@ -28,7 +28,7 @@ final readonly class ListLearnsAction
     ) {}
 
     /**
-     * @return PaginatedResult<Learn>
+     * @return PaginatedResult<\App\Models\Learn>
      */
     public function __invoke(UserId $viewerId, LearnListFilter $filter): PaginatedResult
     {

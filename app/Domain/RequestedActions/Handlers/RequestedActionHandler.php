@@ -43,6 +43,17 @@ interface RequestedActionHandler
     public function getRequestForm(array $arguments): array;
 
     /**
+     * Нарушения инвариантов типа действия, мешающие инициатору создать новую
+     * заявку (уже ученик преподавателя, уже есть активная заявка этого типа и
+     * т.п.). Текст и код каждого нарушения определяет сам тип действия;
+     * Application-слой только транслирует их в HTTP-ответ, не создавая заявку.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return list<RequestedActionDomainException>
+     */
+    public function violationOfRequestCreation(array $arguments): array;
+
+    /**
      * Разбор ответа формы запроса: создать агрегат (true) или отказаться (false).
      * Возвращает итоговый payload агрегата (с обязательным ключом consumers)
      * или null, если пользователь отказался от действия.

@@ -4,78 +4,57 @@ declare(strict_types=1);
 
 namespace App\Domain\Learn\ValueObjects;
 
-use App\Domain\Learn\Exceptions\InvalidAnswerImage;
+use App\Domain\Learn\Exceptions\InvalidAnswers;
 use JsonSerializable;
 
 /**
- * Ответы ученика на задания урока — список изображений-ответов.
+ * Ответы ученика на задания урока — штрихи «пером».
  *
- * Каждый элемент: { index (позиция блока, >=1), file (ключ в S3) }.
- * Для ответа «пером» file = null: штрихи лежат в learns.answers.
- * Неизменяемый value object.
- *
- * Инварианты:
- *   - индексы уникальны;
- *   - список упорядочен по index возрастанию.
+ * Элемент — фронтенд-блок ответа вида [{version, strokes: [...], ...}],
+ * позиция блока в уроке — 1-based поле index (если клиент его прислал).
+ * Домен структуру штрихов не интерпретирует, но проверяет инвариант:
+ * блоки с index должны соответствовать заданиям (QuestionItem::index),
+ * индексы уникальны. Неизменяемый value object.
  *
  * Семантика при обновлении — полная замена (автосохранение), см. Learn::updateAnswers().
  */
 final readonly class LearnAnswers implements JsonSerializable
 {
-    /** @var list<AnswerImage> */
+    /** @var list<array<string, mixed>> */
     private array $items;
 
     /**
-     * @param list<AnswerImage> $items
+     * @param list<array<string, mixed>> $items
      */
     private function __construct(array $items)
     {
         $seen = [];
         foreach ($items as $item) {
-            if (isset($seen[$item->index])) {
-                throw new InvalidAnswerImage("Duplicate answer index: {$item->index}");
+            if (!array_key_exists('index', $item)) {
+                continue;
             }
-            $seen[$item->index] = true;
+            $index = (int) $item['index'];
+            if (isset($seen[$index])) {
+                throw new InvalidAnswers("Duplicate answer index: {$index}");
+            }
+            $seen[$index] = true;
         }
 
-        usort($items, static fn (AnswerImage $a, AnswerImage $b): int => $a->index <=> $b->index);
-        $this->items = $items;
+        $this->items = array_values($items);
     }
 
     /**
-     * @param list<AnswerImage> $items
-     */
-    public static function fromImages(array $items): self
-    {
-        return new self($items);
-    }
-
-    /**
-     * Восстановление из персистентного представления (список {index,file}).
-     *
-     * Ответ «пером» (whiteboard) — это блок штрихов с полем index (позиция
-     * задания, 1-based) и без file: он восстанавливается с file = null.
-     * Блоки без index (старые записи, ответы клиента без позиции) в домен
-     * не попадают — позицию выполненного задания восстановить нельзя.
-     *
-     * @param array<int, array{index?: mixed, file?: mixed}> $raw
+     * @param array<mixed> $raw любые данные из learns.answers
      */
     public static function fromArray(array $raw): self
     {
         $items = [];
         foreach ($raw as $entry) {
-            if (!is_array($entry) || !isset($entry['index'])) {
-                // Чужие/старые данные считаем «нет ответа».
+            if (!is_array($entry)) {
+                // Чужие/старые данные в домен не попадают.
                 continue;
             }
-            $index = (int) $entry['index'];
-            if ($index < 1) {
-                // §7.2: элементы чужой/старой структуры (index < 1, нечисловой)
-                // игнорируются, а не роняют гидратацию.
-                continue;
-            }
-            $file = isset($entry['file']) ? (string) $entry['file'] : null;
-            $items[] = new AnswerImage($index, $file);
+            $items[] = $entry;
         }
 
         return new self($items);
@@ -87,18 +66,15 @@ final readonly class LearnAnswers implements JsonSerializable
     }
 
     /**
-     * @return list<array{index: int, file: string}>
+     * @return list<array<string, mixed>>
      */
     public function toArray(): array
     {
-        return array_map(
-            static fn (AnswerImage $i): array => $i->toArray(),
-            $this->items,
-        );
+        return array_values($this->items);
     }
 
     /**
-     * @return list<array{index: int, file: string}>
+     * @return list<array<string, mixed>>
      */
     public function jsonSerialize(): array
     {
@@ -106,11 +82,28 @@ final readonly class LearnAnswers implements JsonSerializable
     }
 
     /**
-     * @return list<AnswerImage>
+     * @return list<array<string, mixed>>
      */
-    public function images(): array
+    public function items(): array
     {
         return $this->items;
+    }
+
+    /**
+     * Позиции заданий (1-based), на которые есть ответ.
+     *
+     * @return list<int>
+     */
+    public function indices(): array
+    {
+        $indices = [];
+        foreach ($this->items as $item) {
+            if (isset($item['index'])) {
+                $indices[] = (int) $item['index'];
+            }
+        }
+
+        return $indices;
     }
 
     public function isEmpty(): bool
@@ -123,4 +116,3 @@ final readonly class LearnAnswers implements JsonSerializable
         return $this->toArray() === $other->toArray();
     }
 }
-
