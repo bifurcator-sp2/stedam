@@ -42,8 +42,16 @@ FROM node:24-bookworm-slim AS assets
 
 WORKDIR /app
 
+# Официальный registry по умолчанию; на серверах, где npmjs недоступен,
+# передайте зеркало: NPM_REGISTRY=https://registry.npmmirror.com docker compose build
+ARG NPM_REGISTRY=https://registry.npmjs.org
+
 COPY package.json package-lock.json ./
-RUN npm ci --ignore-scripts --no-audit --no-fund
+RUN npm config set registry "$NPM_REGISTRY" \
+    && npm config set fetch-retries 5 \
+    && npm config set fetch-retry-mintimeout 20000 \
+    && npm config set fetch-retry-maxtimeout 120000 \
+    && npm ci --ignore-scripts --no-audit --no-fund
 
 COPY vite.config.js ./
 COPY resources ./resources
