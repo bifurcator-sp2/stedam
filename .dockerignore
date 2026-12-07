@@ -12,6 +12,7 @@
 .env
 .env.*
 !.env.production.example
+prod.env
 .docker-build
 
 # Зависимости и артефакты, которые собираются внутри образа

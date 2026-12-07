@@ -1,6 +1,6 @@
 # ============================================================================
 #  Прод-стек для VPS (Beget): Laravel + php-fpm/nginx, PostgreSQL, Redis,
-#  MinIO (S3), очередь, планировщик и фоновые воркеры.
+#  внешний S3 Beget, очередь, планировщик и фоновые воркеры.
 #
 #  Запуск:      docker compose -f prod.yaml up -d --build
 #  Миграции:    docker compose -f prod.yaml run --rm app php artisan migrate --force
@@ -45,8 +45,6 @@ services:
       pgsql:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      minio:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1/up"]
@@ -180,25 +178,6 @@ services:
     networks:
       - backend
 
-  minio:
-    # Тег зафиксирован: latest у MinIO меняет поведение консоли.
-    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER не задан в .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD не задан в .env}
-    volumes:
-      - minio:/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-    logging: *logging
-    networks:
-      - backend
-
   # --------------------------------------------------------------------------
   # Edge: автоматический HTTPS (Let's Encrypt) и проксирование.
   # Если HTTPS терминируется другим прокси (Nginx Proxy Manager, Cloudflare),
@@ -219,8 +198,6 @@ services:
     depends_on:
       app:
         condition: service_healthy
-      minio:
-        condition: service_healthy
     restart: unless-stopped
     logging: *logging
     networks:
@@ -234,6 +211,5 @@ volumes:
   storage:
   pgdata:
   redisdata:
-  minio:
   caddy_data:
   caddy_config:

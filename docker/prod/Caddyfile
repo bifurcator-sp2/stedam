@@ -12,12 +12,6 @@
 		max_size 120MB
 	}
 
-	# Публичный бакет MinIO отдаём с того же домена, чтобы не заводить
-	# отдельный сертификат и не ловить mixed content.
-	handle_path /s3/* {
-		reverse_proxy minio:9000
-	}
-
 	handle {
 		reverse_proxy app:80
 	}

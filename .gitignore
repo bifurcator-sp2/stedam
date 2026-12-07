@@ -25,6 +25,7 @@
 .env.backup
 .env.production
 .env.local
+prod.env
 
 # ==================== Тесты и кэш ====================
 .phpunit.result.cache

@@ -10,7 +10,8 @@
 | `php -S` + bind-mount исходников | php-fpm 8.5 + nginx, код внутри образа |
 | xdebug, Vite, selenium, mailpit | выключены/не входят в стек |
 | MySQL, Meilisearch (не используются приложением) | убраны |
-| Порты БД/Redis/MinIO наружу | только внутренняя сеть `backend` |
+| Порты БД/Redis наружу | только внутренняя сеть `backend` |
+| локальный MinIO | внешний S3 Beget |
 | HTTPS нет | Caddy + Let's Encrypt |
 | `sail-pgsql` и т.п. | named volumes + ротация логов |
 
@@ -44,7 +45,6 @@ docker compose version
 | --- | --- |
 | `stedam-prod_pgdata` | PostgreSQL |
 | `stedam-prod_redisdata` | Redis (AOF: очередь, кэш, локи) |
-| `stedam-prod_minio` | файлы S3-бакетов |
 | `stedam-prod_storage` | `storage/` приложения: логи, бэкапы БД, public-файлы |
 | `stedam-prod_caddy_data`, `stedam-prod_caddy_config` | сертификаты и состояние Caddy |
 
@@ -75,9 +75,10 @@ chmod 600 .env
   echo "base64:$(openssl rand -base64 32 | tr -d '\n')"
   ```
 * `DB_PASSWORD` — пароль PostgreSQL (тот же уходит в контейнер `pgsql`);
-* `MINIO_ROOT_PASSWORD` — и **те же значения** в
-  `AWS_PUBLIC_SECRET_ACCESS_KEY` / `AWS_PRIVATE_SECRET_ACCESS_KEY`;
-* `AWS_URL_PUBLIC` — `https://<домен>/s3/stedam-public`;
+* `AWS_PUBLIC_ACCESS_KEY_ID` / `AWS_PUBLIC_SECRET_ACCESS_KEY` — ключи
+  публичного бакета, `AWS_PRIVATE_*` — приватного (в Beget они разные);
+* `AWS_BUCKET_PUBLIC` / `AWS_BUCKET_PRIVATE` и `AWS_URL_PUBLIC` —
+  `https://s3.ru1.storage.beget.cloud/<публичный-бакет>`;
 * `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS` — ваш домен;
 * реквизиты SMTP Beget (`smtp.beget.com:465`, `MAIL_SCHEME=smtps`);
 * `DEEPSEEK_API_KEY`.
@@ -106,8 +107,8 @@ docker compose -f prod.yaml run --rm app php artisan migrate --force
 docker compose -f prod.yaml run --rm app php artisan s3:config --force
 ```
 
-`s3:config` создаёт бакеты `stedam-public`/`stedam-private`, ставит
-публичную политику на первый и проверяет запись/чтение.
+`s3:config` создаёт отсутствующие бакеты из `AWS_BUCKET_*`, выставляет
+публичную политику на публичный и проверяет запись/чтение в обоих.
 
 При необходимости — сидеры (только безопасные):
 
@@ -129,8 +130,8 @@ curl -fsS https://stedam.ru/up && echo OK
 docker compose -f prod.yaml logs -f caddy app
 ```
 
-Публичный файл из S3 должен открываться по адресу
-`https://stedam.ru/s3/stedam-public/<путь>`.
+Публичный файл из S3 должен открываться напрямую из Beget:
+`https://s3.ru1.storage.beget.cloud/<публичный-бакет>/<путь>`.
 
 ## 7. Обновление версии
 
@@ -186,16 +187,21 @@ docker compose -f prod.yaml cp app:/var/www/html/storage/app/private/backups ./b
 Для внешнего хранения поставьте `BACKUP_DISK=s3_private` — дампы уедут в
 приватный бакет. Восстановление — см. [docs/db-backup-restore.md](db-backup-restore.md).
 
-## 9. Вместо MinIO — S3 Beget
+## 9. S3 Beget
 
-1. Создайте в панели Beget два бакета (публичный и приватный) и ключи доступа.
-2. В `.env`: `AWS_ENDPOINT` (endpoint S3 Beget), `AWS_PUBLIC_*`,
-   `AWS_PRIVATE_*`, `AWS_BUCKET_*`, `AWS_URL_PUBLIC`.
-3. В `prod.yaml` уберите сервис `minio`, его `depends_on` у `app`/`caddy`
-   и том `minio`. Маршрут `handle_path /s3/*` в Caddyfile можно удалить.
-4. `docker compose -f prod.yaml up -d --build` и
-   `docker compose -f prod.yaml run --rm app php artisan s3:config --force`
-   (если ключам разрешено создавать бакеты; иначе настройте их в панели).
+Прод использует внешнее объектное хранилище Beget; MinIO в стек не входит.
+
+1. В панели Beget создайте два бакета: публичный и приватный.
+2. На странице каждого бакета возьмите URL и **свои** Access key / Secret key.
+3. В `.env`: `AWS_DEFAULT_REGION=ru1`, `AWS_ENDPOINT`,
+   `AWS_PUBLIC_*`, `AWS_PRIVATE_*`, `AWS_BUCKET_*`, `AWS_URL_PUBLIC`
+   (path-style URL).
+4. Публичному бакету включите политику на анонимное чтение (панель → бакет →
+   политики доступа), иначе ссылки на картинки будут отдавать 403.
+5. Проверка: `curl -I https://s3.ru1.storage.beget.cloud/<bucket>/<file>`.
+6. `docker compose -f prod.yaml run --rm -T app php artisan s3:config --force`
+   создаст недостающее и выставит политику, если ключам это разрешено; иначе
+   настройте бакеты в панели, а команду используйте только для проверки.
 
 ## 10. Если HTTPS уже терминирует другой прокси
 
@@ -213,8 +219,8 @@ Nginx Proxy Manager, Cloudflare Tunnel, хостовый nginx и т.п.:
 
 3. `TRUSTED_PROXIES=*` в `.env` уже задан — Laravel увидит HTTPS и реальный
    IP клиента через `X-Forwarded-*`.
-4. `AWS_URL_PUBLIC` должен указывать на тот же публичный домен/путь, через
-   который проксируется MinIO.
+4. `AWS_URL_PUBLIC` остаётся публичным URL бакета Beget — к прокси он не
+   относится.
 
 ## 11. Если не хватает памяти
 
