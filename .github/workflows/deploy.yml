@@ -1,10 +1,10 @@
 # Деплой на VPS Beget: сборка прод-образа и перезапуск стека prod.yaml.
 #
 # Требуются secrets репозитория:
-#   VPS_HOST       — IP/хост сервера
-#   VPS_USER       — пользователь с доступом к Docker
+#   VPS_HOST        — IP/хост сервера
+#   VPS_USER        — пользователь с доступом к Docker
 #   SSH_PRIVATE_KEY — приватный ключ
-#   VPS_PORT       — опционально, по умолчанию 22
+#   VPS_PORT        — опционально, по умолчанию 22
 #
 # Репозиторий на сервере должен лежать в корне прод-стека (рядом с prod.yaml),
 # по умолчанию /var/www/stedam. Другой путь задаётся переменной репозитория
@@ -12,6 +12,10 @@
 #
 # .env на сервере создаётся вручную из .env.production.example и workflow
 # его не трогает (файл в .gitignore).
+#
+# Используется системный OpenSSH, а не appleboy/ssh-action: drone-ssh
+# на этом сервере падал с "ssh: handshake failed: EOF", хотя обычный ssh
+# с тем же ключом работает.
 
 name: Deploy to Beget
 
@@ -26,8 +30,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/var/www/stedam' }}
-  COMPOSE_FILE: prod.yaml
+  REMOTE_DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/var/www/stedam' }}
+  REMOTE_COMPOSE_FILE: prod.yaml
 
 jobs:
   deploy:
@@ -35,80 +39,100 @@ jobs:
     timeout-minutes: 60
 
     steps:
+      - name: Prepare SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$VPS_PORT" -T 10 "$VPS_HOST" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
       - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.2.5
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          port: ${{ secrets.VPS_PORT || '22' }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          command_timeout: 45m
-          script: |
-            set -euo pipefail
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          ssh -T \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o IdentitiesOnly=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=10 \
+            -i ~/.ssh/id_deploy \
+            -p "$VPS_PORT" \
+            "$VPS_USER@$VPS_HOST" \
+            "DEPLOY_PATH='$REMOTE_DEPLOY_PATH' COMPOSE_FILE='$REMOTE_COMPOSE_FILE' bash -s" <<'REMOTE'
+          set -euo pipefail
 
-            DEPLOY_PATH="${{ env.DEPLOY_PATH }}"
-            COMPOSE_FILE="${{ env.COMPOSE_FILE }}"
+          on_error() {
+            echo "!!! Деплой завершился с ошибкой, последние логи app:"
+            docker compose -f "$COMPOSE_FILE" logs --tail=100 app || true
+          }
+          trap on_error ERR
 
-            on_error() {
-              echo "!!! Деплой завершился с ошибкой, последние логи app:"
-              docker compose -f "$COMPOSE_FILE" logs --tail=100 app || true
-            }
-            trap on_error ERR
+          echo "==> Проверки"
+          test -d "$DEPLOY_PATH" || {
+            echo "Нет каталога $DEPLOY_PATH. Укажите путь переменной DEPLOY_PATH."
+            exit 1
+          }
+          cd "$DEPLOY_PATH"
 
-            echo "==> Проверки"
-            test -d "$DEPLOY_PATH" || {
-              echo "Нет каталога $DEPLOY_PATH. Укажите путь переменной DEPLOY_PATH."
-              exit 1
-            }
-            cd "$DEPLOY_PATH"
+          test -f .env || {
+            echo "Нет $DEPLOY_PATH/.env — создайте его из .env.production.example."
+            exit 1
+          }
+          grep -Eq '^APP_KEY="?base64:.{20,}' .env || {
+            echo "В .env не задан APP_KEY (php artisan key:generate)."
+            exit 1
+          }
+          grep -Eq '^APP_DOMAIN=.+' .env || {
+            echo "В .env не задан APP_DOMAIN (домен для Caddy)."
+            exit 1
+          }
+          docker info >/dev/null 2>&1 || {
+            echo "У пользователя $(id -un) нет доступа к Docker (группа docker)."
+            exit 1
+          }
 
-            test -f .env || {
-              echo "Нет $DEPLOY_PATH/.env — создайте его из .env.production.example."
-              exit 1
-            }
-            grep -Eq '^APP_KEY="?base64:.{20,}' .env || {
-              echo "В .env не задан APP_KEY (php artisan key:generate)."
-              exit 1
-            }
-            grep -Eq '^APP_DOMAIN=.+' .env || {
-              echo "В .env не задан APP_DOMAIN (домен для Caddy)."
-              exit 1
-            }
-            docker info >/dev/null 2>&1 || {
-              echo "У пользователя $(id -un) нет доступа к Docker (группа docker)."
-              exit 1
-            }
+          echo "==> Обновление кода"
+          git fetch --prune origin main
+          git reset --hard origin/main
+          # .env и данные в storage/ под .gitignore — clean их не трогает.
+          git clean -fd
 
-            echo "==> Обновление кода"
-            git fetch --prune origin main
-            git reset --hard origin/main
-            # .env и данные в storage/ под .gitignore — clean их не трогает.
-            git clean -fd
+          test -f "$COMPOSE_FILE" || {
+            echo "В $DEPLOY_PATH нет $COMPOSE_FILE — репозиторий должен лежать"
+            echo "в корне прод-стека (а не в public/)."
+            exit 1
+          }
 
-            test -f "$COMPOSE_FILE" || {
-              echo "В $DEPLOY_PATH нет $COMPOSE_FILE — репозиторий должен лежать"
-              echo "в корне прод-стека (а не в public/)."
-              exit 1
-            }
+          echo "==> Проверка compose"
+          docker compose -f "$COMPOSE_FILE" config --quiet
 
-            echo "==> Проверка compose"
-            docker compose -f "$COMPOSE_FILE" config --quiet
+          echo "==> Сборка образа"
+          docker compose -f "$COMPOSE_FILE" build
 
-            echo "==> Сборка образа"
-            docker compose -f "$COMPOSE_FILE" build
+          echo "==> Миграции"
+          docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate --force
 
-            echo "==> Миграции"
-            # -T: в SSH нет TTY, иначе compose run падает с "input device is not a TTY".
-            docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate --force
+          echo "==> Сидеры (идемпотентные)"
+          docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan db:seed --class=CountrySeeder --force
 
-            echo "==> Сидеры (идемпотентные)"
-            docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan db:seed --class=CountrySeeder --force
+          echo "==> Перезапуск стека"
+          docker compose -f "$COMPOSE_FILE" up -d --remove-orphans --wait --wait-timeout 300
 
-            echo "==> Перезапуск стека"
-            docker compose -f "$COMPOSE_FILE" up -d --remove-orphans --wait --wait-timeout 300
+          echo "==> Чистка старых образов"
+          docker image prune -f >/dev/null
 
-            echo "==> Чистка старых образов"
-            docker image prune -f >/dev/null
-
-            echo "==> Готово: $(git rev-parse --short HEAD) $(git log -1 --format='%s')"
-            docker compose -f "$COMPOSE_FILE" ps
+          echo "==> Готово: $(git rev-parse --short HEAD) $(git log -1 --format='%s')"
+          docker compose -f "$COMPOSE_FILE" ps
+          REMOTE
