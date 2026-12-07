@@ -1,0 +1,239 @@
+# ============================================================================
+#  Прод-стек для VPS (Beget): Laravel + php-fpm/nginx, PostgreSQL, Redis,
+#  MinIO (S3), очередь, планировщик и фоновые воркеры.
+#
+#  Запуск:      docker compose -f prod.yaml up -d --build
+#  Миграции:    docker compose -f prod.yaml run --rm app php artisan migrate --force
+#  Логи:        docker compose -f prod.yaml logs -f app
+#
+#  Требования: Docker + Compose v2 на сервере, домен с A-записью на IP,
+#  открытые 80/443. Подробности — docs/deploy-beget.md.
+# ============================================================================
+# Отдельное имя проекта: локальный Sail-стек называется stedam и его
+# контейнеры/тома не должны пересекаться с прод-набором.
+name: stedam-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+# Общая часть всех контейнеров приложения. Образ собирается сервисом app,
+# остальные сервисы используют уже готовый.
+x-app: &app
+  image: ${APP_IMAGE:-stedam/app:latest}
+  env_file:
+    - .env
+  volumes:
+    - storage:/var/www/html/storage
+  restart: unless-stopped
+  logging: *logging
+  networks:
+    - backend
+
+services:
+  # --------------------------------------------------------------------------
+  # HTTP: nginx + php-fpm (опрошен Caddy, наружу не публикуется).
+  # --------------------------------------------------------------------------
+  app:
+    <<: *app
+    build:
+      context: .
+      dockerfile: docker/prod/Dockerfile
+    depends_on:
+      pgsql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/up"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  # --------------------------------------------------------------------------
+  # Очереди Laravel (Redis).
+  # --------------------------------------------------------------------------
+  queue-worker:
+    <<: *app
+    command:
+      - php
+      - /var/www/html/artisan
+      - queue:work
+      - redis
+      - --sleep=3
+      - --tries=3
+      - --max-time=3600
+    init: true
+    stop_grace_period: 60s
+    depends_on:
+      pgsql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # Планировщик: бэкапы БД, архивация, оценки, retention RequestedActions.
+  # Должен работать в единственном экземпляре.
+  # --------------------------------------------------------------------------
+  scheduler:
+    <<: *app
+    command: ["php", "/var/www/html/artisan", "schedule:work"]
+    init: true
+    stop_grace_period: 30s
+    depends_on:
+      pgsql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # Предпроверка/оценка прохождений (команда сама крутит цикл).
+  # --------------------------------------------------------------------------
+  pre-grader:
+    <<: *app
+    command: ["php", "/var/www/html/artisan", "learn:pre-grade", "--sleep=2"]
+    init: true
+    stop_grace_period: 60s
+    depends_on:
+      pgsql:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # RequestedActions: периодические команды без --sleep, поэтому крутим их
+  # в shell-цикле (локальный аналог supervisor + cron).
+  # --------------------------------------------------------------------------
+  requested-actions-worker:
+    <<: *app
+    init: true
+    stop_grace_period: 60s
+    command:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          sleep 5
+          php /var/www/html/artisan requested-actions:handle-approved
+          php /var/www/html/artisan requested-actions:messaging
+        done &
+        while true; do
+          sleep 60
+          php /var/www/html/artisan requested-actions:retain
+          php /var/www/html/artisan requested-actions:prune-complete
+          php /var/www/html/artisan requested-actions:stale-recovery
+        done &
+        wait
+    depends_on:
+      pgsql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # Базы и хранилища. Порты наружу не публикуются: доступ только по
+  # внутренней сети backend.
+  # --------------------------------------------------------------------------
+  pgsql:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-laravel}
+      POSTGRES_USER: ${DB_USERNAME:-sail}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD не задан в .env}
+      PGPASSWORD: ${DB_PASSWORD:?DB_PASSWORD не задан в .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      - backend
+
+  redis:
+    image: redis:7-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      # noeviction: очередь и локи не должны «выпадать» из памяти.
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      - backend
+
+  minio:
+    # Тег зафиксирован: latest у MinIO меняет поведение консоли.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER не задан в .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD не задан в .env}
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      - backend
+
+  # --------------------------------------------------------------------------
+  # Edge: автоматический HTTPS (Let's Encrypt) и проксирование.
+  # Если HTTPS терминируется другим прокси (Nginx Proxy Manager, Cloudflare),
+  # этот сервис можно убрать и опубликовать app на 127.0.0.1.
+  # --------------------------------------------------------------------------
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN не задан в .env}
+    volumes:
+      - ./docker/prod/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  storage:
+  pgdata:
+  redisdata:
+  minio:
+  caddy_data:
+  caddy_config:

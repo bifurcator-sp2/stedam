@@ -1,30 +1,114 @@
-name: Deploy to VPS
+# Деплой на VPS Beget: сборка прод-образа и перезапуск стека prod.yaml.
+#
+# Требуются secrets репозитория:
+#   VPS_HOST       — IP/хост сервера
+#   VPS_USER       — пользователь с доступом к Docker
+#   SSH_PRIVATE_KEY — приватный ключ
+#   VPS_PORT       — опционально, по умолчанию 22
+#
+# Репозиторий на сервере должен лежать в корне прод-стека (рядом с prod.yaml),
+# по умолчанию /var/www/stedam. Другой путь задаётся переменной репозитория
+# DEPLOY_PATH (Settings → Secrets and variables → Actions → Variables).
+#
+# .env на сервере создаётся вручную из .env.production.example и workflow
+# его не трогает (файл в .gitignore).
+
+name: Deploy to Beget
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+# Не запускать два деплоя одновременно; новый ждёт завершения текущего.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/var/www/stedam' }}
+  COMPOSE_FILE: prod.yaml
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+
     steps:
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.VPS_HOST }}
+          port: ${{ secrets.VPS_PORT || '22' }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 45m
           script: |
-            cd /var/www/stedam/public
-            git fetch origin main
+            set -euo pipefail
+
+            DEPLOY_PATH="${{ env.DEPLOY_PATH }}"
+            COMPOSE_FILE="${{ env.COMPOSE_FILE }}"
+
+            on_error() {
+              echo "!!! Деплой завершился с ошибкой, последние логи app:"
+              docker compose -f "$COMPOSE_FILE" logs --tail=100 app || true
+            }
+            trap on_error ERR
+
+            echo "==> Проверки"
+            test -d "$DEPLOY_PATH" || {
+              echo "Нет каталога $DEPLOY_PATH. Укажите путь переменной DEPLOY_PATH."
+              exit 1
+            }
+            cd "$DEPLOY_PATH"
+
+            test -f .env || {
+              echo "Нет $DEPLOY_PATH/.env — создайте его из .env.production.example."
+              exit 1
+            }
+            grep -Eq '^APP_KEY="?base64:.{20,}' .env || {
+              echo "В .env не задан APP_KEY (php artisan key:generate)."
+              exit 1
+            }
+            grep -Eq '^APP_DOMAIN=.+' .env || {
+              echo "В .env не задан APP_DOMAIN (домен для Caddy)."
+              exit 1
+            }
+            docker info >/dev/null 2>&1 || {
+              echo "У пользователя $(id -un) нет доступа к Docker (группа docker)."
+              exit 1
+            }
+
+            echo "==> Обновление кода"
+            git fetch --prune origin main
             git reset --hard origin/main
+            # .env и данные в storage/ под .gitignore — clean их не трогает.
             git clean -fd
-            php artisan migrate --force
 
-              # Только безопасные сидеры
-              php artisan db:seed --class=CountrySeeder --force
-              php artisan db:seed --class=BlockTypeSeeder --force
+            test -f "$COMPOSE_FILE" || {
+              echo "В $DEPLOY_PATH нет $COMPOSE_FILE — репозиторий должен лежать"
+              echo "в корне прод-стека (а не в public/)."
+              exit 1
+            }
 
+            echo "==> Проверка compose"
+            docker compose -f "$COMPOSE_FILE" config --quiet
 
+            echo "==> Сборка образа"
+            docker compose -f "$COMPOSE_FILE" build
 
+            echo "==> Миграции"
+            # -T: в SSH нет TTY, иначе compose run падает с "input device is not a TTY".
+            docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate --force
+
+            echo "==> Сидеры (идемпотентные)"
+            docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan db:seed --class=CountrySeeder --force
+
+            echo "==> Перезапуск стека"
+            docker compose -f "$COMPOSE_FILE" up -d --remove-orphans --wait --wait-timeout 300
+
+            echo "==> Чистка старых образов"
+            docker image prune -f >/dev/null
+
+            echo "==> Готово: $(git rev-parse --short HEAD) $(git log -1 --format='%s')"
+            docker compose -f "$COMPOSE_FILE" ps

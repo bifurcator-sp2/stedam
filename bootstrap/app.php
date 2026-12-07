@@ -71,7 +71,14 @@ return Application::configure(basePath: dirname(__DIR__))
             'verified' => EnsureEmailIsVerified::class,
         ]);
 
-        //
+        // Прод работает за reverse proxy (Caddy / nginx / Cloudflare) и
+        // приходит по HTTPS. Без доверия X-Forwarded-* Laravel считает
+        // запрос http (ссылки, cookie, редиректы) и видит IP прокси вместо
+        // клиента, из-за чего ломаются rate-limit'ы. Включается только
+        // явно — локальная разработка не меняется.
+        if ($proxies = env('TRUSTED_PROXIES')) {
+            $middleware->trustProxies(at: $proxies);
+        }
     })
     // Не даём `artisan test` / pest прогоняться по рабочей базе: RefreshDatabase
     // сотрёт её (так 26–27.11.2026 потерялись данные laravel). Регистрация

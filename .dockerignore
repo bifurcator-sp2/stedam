@@ -1,0 +1,40 @@
+# Контекст сборки прод-образа (docker/prod/Dockerfile).
+# Локальный Sail собирается из docker/8.5 и этот файл не использует.
+
+.git
+.gitignore
+.github
+.idea
+.vscode
+.editorconfig
+
+# Секреты и локальное окружение
+.env
+.env.*
+!.env.production.example
+.docker-build
+
+# Зависимости и артефакты, которые собираются внутри образа
+vendor
+node_modules
+public/build
+public/hot
+public/storage
+bootstrap/cache
+storage
+
+# Не нужное в рантайме
+tests
+docs
+phpunit.xml
+*.md
+.bash_history
+.tmp_todo.txt
+.motd_shown
+.cache
+.local
+.npm
+.npmrc
+.continue
+.proxyai
+PROXYAI.md
