@@ -193,6 +193,10 @@ services:
       - "443:443/udp"
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN не задан в .env}
+    # ACME-API Let's Encrypt доступен только по IPv4: DNS отдаёт AAAA,
+    # а IPv6 на VPS не работает. Закрепляем production-адрес.
+    extra_hosts:
+      - "acme-v02.api.letsencrypt.org:172.65.32.248"
     volumes:
       - ./docker/prod/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -12,7 +12,7 @@
 | MySQL, Meilisearch (не используются приложением) | убраны |
 | Порты БД/Redis наружу | только внутренняя сеть `backend` |
 | локальный MinIO | внешний S3 Beget |
-| HTTPS нет | Caddy + ZeroSSL |
+| HTTPS нет | Caddy + Let's Encrypt |
 | `sail-pgsql` и т.п. | named volumes + ротация логов |
 
 Meilisearch в прод не включён: в коде нет ни `laravel/scout`, ни обращений к
@@ -94,10 +94,11 @@ docker compose -f prod.yaml up -d
 docker compose -f prod.yaml ps
 ```
 
-Сертификат выпускает ZeroSSL, как только DNS начнёт указывать на сервер.
-Let's Encrypt в прод-конфиге не используется: его ACME-API
-(`acme-v02.api.letsencrypt.org`) находится за Cloudflare и недоступен с
-российских IP.
+Сертификат выпускает Let's Encrypt, как только DNS начнёт указывать на
+сервер. Production-API закреплён на IPv4 через `extra_hosts` в
+`prod.yaml`: IPv6 на VPS не работает, а DNS отдаёт AAAA, из-за чего
+контейнер уходил в таймаут. ZeroSSL не подходит — регистрация из РФ
+недоступна.
 
 Если на сервере уже работает хостовый nginx/apache на 80/443 (например, от
 старого деплоя без Docker), Caddy не сможет занять порты. Остановите старый
@@ -252,11 +253,10 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 * **502 Bad Gateway** — `docker compose -f prod.yaml logs app`; чаще всего
   ошибка в `.env` (неверный `APP_KEY`, нет доступа к БД) или права на
   `storage`.
-* **Caddy не выпускает сертификат** — проверьте A-запись, отсутствие AAAA
-  (ZeroSSL валидирует по HTTP-01), что 80/443 открыты, и
-  `docker compose -f prod.yaml logs caddy`. Если в логах таймауты
-  `acme-v02.api.letsencrypt.org` — Caddyfile откатился на Let's Encrypt:
-  верните `acme_ca https://acme.zerossl.com/v2/DV90`.
+* **Caddy не выпускает сертификат** — проверьте A-запись, отсутствие AAAA,
+  что 80/443 открыты, и `docker compose -f prod.yaml logs caddy`. Если
+  таймауты `acme-v02.api.letsencrypt.org` — проверьте `extra_hosts` с
+  IPv4 в `prod.yaml` и что контейнер достаёт до этого IP.
 * **Изменили `.env` — ничего не произошло** — конфиг кэшируется при старте
   контейнера: `docker compose -f prod.yaml up -d --force-recreate`.
 * **Долгая загрузка/500 при больших файлах** — лимиты согласованы:

@@ -1,11 +1,11 @@
-# Сертификаты выпускает ZeroSSL: ACME-API Let's Encrypt недоступен с
-# российских IP (он за Cloudflare), а acme.zerossl.com работает.
-# EAB-креды ZeroSSL Caddy получает сам по адресу из email.
+# Let's Encrypt. Production-API закреплён на IPv4 в prod.yaml (extra_hosts):
+# IPv6 на VPS не работает, а DNS отдаёт AAAA, из-за чего контейнер уходил
+# в таймаут. TLS-ALPN-01 проходит, HTTP-01 — нет, Caddy сам переключится.
 # Домен задаётся в .env: APP_DOMAIN=example.ru
 {
 	admin off
 	email admin@stedam.ru
-	acme_ca https://acme.zerossl.com/v2/DV90
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
 }
 
 {$APP_DOMAIN:localhost} {
