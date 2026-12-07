@@ -147,6 +147,7 @@ docker compose -f prod.yaml logs -f caddy app
 cd /var/www/stedam
 git pull
 docker compose -f prod.yaml build
+docker compose -f prod.yaml run --rm -T app php artisan db:backup --verify
 docker compose -f prod.yaml run --rm -T app php artisan migrate --force
 docker compose -f prod.yaml up -d --remove-orphans --wait
 ```
@@ -175,9 +176,17 @@ Workflow:
 
 1. проверяет, что есть `.env`, `APP_KEY`, `APP_DOMAIN` и доступ к Docker;
 2. делает `git fetch/reset/clean` (untracked `.env` и `storage/` не трогаются);
-3. собирает образ и выполняет `migrate --force`;
-4. прогоняет идемпотентный `CountrySeeder`;
+3. собирает образ;
+4. если БД уже инициализирована — делает `db:backup --verify`, затем
+   применяет `migrate --force`;
 5. поднимает стек с `--wait` (ждёт healthy) и чистит старые образы.
+
+Сидер `CountrySeeder` при деплое **не запускается** — он нужен только при
+первой инициализации базы:
+
+```bash
+docker compose -f prod.yaml run --rm -T app php artisan db:seed --class=CountrySeeder --force
+```
 
 Параллельные деплои запрещены через `concurrency`; при ошибке в лог
 выводятся последние строки `app`. `BlockTypeSeeder` из старого workflow
@@ -185,10 +194,10 @@ Workflow:
 
 ## 8. Бэкапы
 
-Планировщик (`scheduler`) ежедневно в 01:30 запускает
-`php artisan db:backup --verify`; дампы в формате `pg_dump -Fc` лежат в томе
-`storage`: `storage/app/private/backups`, хранятся `BACKUP_RETENTION_DAYS`
-дней.
+Дампы создаются перед каждым автодеплоем (перед миграциями) и ежедневно в
+01:30 планировщиком (`scheduler`): `php artisan db:backup --verify`. Дампы в
+формате `pg_dump -Fc` лежат в томе `storage`:
+`storage/app/private/backups`, хранятся `BACKUP_RETENTION_DAYS` дней.
 
 Скопировать дампы с сервера к себе:
 

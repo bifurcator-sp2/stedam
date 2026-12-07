@@ -121,11 +121,16 @@ jobs:
           echo "==> Сборка образа"
           docker compose -f "$COMPOSE_FILE" build
 
+          echo "==> Бэкап перед миграциями"
+          # На первом деплое миграций ещё нет — бэкапить нечего.
+          if docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate:status >/dev/null 2>&1; then
+            docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan db:backup --verify
+          else
+            echo "База ещё не инициализирована — бэкап пропущен"
+          fi
+
           echo "==> Миграции"
           docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate --force
-
-          echo "==> Сидеры (идемпотентные)"
-          docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan db:seed --class=CountrySeeder --force
 
           echo "==> Перезапуск стека"
           docker compose -f "$COMPOSE_FILE" up -d --remove-orphans --wait --wait-timeout 300
