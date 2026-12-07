@@ -14,6 +14,7 @@ use App\Application\Learn\Ports\StatusLoggerInterface;
 use App\Application\Shared\Clock;
 use App\Domain\Learn\Entities\Learn;
 use App\Domain\Learn\Exceptions\LearnNotFound;
+use App\Enums\LearnGradeStatus;
 use App\Models\LearnGrade;
 
 /**
@@ -66,10 +67,15 @@ final readonly class GradeLearnAction
 
         // Итоговая оценка живёт в learn_grades (последнюю строку читают
         // листинги и адаптер курсов): фиксируем там оценку, оценившего
-        // и оценки по заданиям (grade_info).
+        // и оценки по заданиям (grade_info). Статус строки тоже переводим
+        // в graded — иначе learn_grades.status остаётся pending/pre_graded.
         LearnGrade::query()->updateOrCreate(
             ['learn_id' => $learn->id()->value],
-            ['grade' => $data->grade->value, 'grader_user_id' => $data->viewerId->value],
+            [
+                'status'         => LearnGradeStatus::Graded->value,
+                'grade'          => $data->grade->value,
+                'grader_user_id' => $data->viewerId->value,
+            ],
         );
 
         // Оценки по заданиям — только если фронт их прислал,

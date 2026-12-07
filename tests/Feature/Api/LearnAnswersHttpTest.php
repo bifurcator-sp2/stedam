@@ -126,6 +126,45 @@ it('student autosaves strokes and they persist through done + grading', function
         ->and($stored[0]['strokes'])->toBe($answers[0]['strokes']);
 });
 
+it('manual grading moves learn_grades.status to graded and stores grade_info', function () {
+    $teacher = httpRoleUser('teacher');
+    $student = httpRoleUser('student');
+    httpRelate($teacher, $student);
+    $lesson = httpLesson($teacher);
+
+    Sanctum::actingAs($student);
+    $learnId = $this->postJson('/api/learn/begin', ['lesson_id' => $lesson->id])
+        ->assertCreated()
+        ->json('id');
+
+    $this->postJson("/api/learns/{$learnId}/done")
+        ->assertOk()
+        ->assertJsonPath('status', 'done');
+
+    // Строка заводится MarkDoneAction с дефолтным статусом pending.
+    expect(DB::table('learn_grades')->where('learn_id', $learnId)->value('status'))
+        ->toBe(\App\Enums\LearnGradeStatus::Pending->value);
+
+    $gradeInfo = [
+        ['index' => 1, 'score' => 0.8],
+        ['index' => 2, 'score' => 0.6],
+    ];
+
+    Sanctum::actingAs($teacher);
+    $this->postJson("/api/learns/{$learnId}/grade", [
+        'grade'      => 0.7,
+        'grade_info' => $gradeInfo,
+    ])->assertOk()->assertJsonPath('status', 'graded');
+
+    $row = DB::table('learn_grades')->where('learn_id', $learnId)->first();
+
+    expect($row)->not->toBeNull()
+        ->and($row->status)->toBe(\App\Enums\LearnGradeStatus::Graded->value)
+        ->and((float) $row->grade)->toBe(0.7)
+        ->and((int) $row->grader_user_id)->toBe($teacher->id)
+        ->and(json_decode((string) $row->grade_info, true))->toEqual($gradeInfo);
+});
+
 it('done stores strokes sent with the request into learns.answers', function () {
     $teacher = httpRoleUser('teacher');
     $student = httpRoleUser('student');
