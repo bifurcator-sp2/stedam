@@ -1,0 +1,27 @@
+name: Debug SSH deploy
+
+on:
+  workflow_dispatch:
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Secret fingerprints
+        run: |
+          printf 'host_sha='; printf '%s' "${{ secrets.VPS_HOST }}" | sha256sum
+          printf 'user_sha='; printf '%s' "${{ secrets.VPS_USER }}" | sha256sum
+          printf 'host_len='; printf '%s' "${{ secrets.VPS_HOST }}" | wc -c
+
+      - name: Direct SSH to known IP
+        run: |
+          set -x
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+          timeout 15 bash -c '</dev/tcp/109.69.21.87/22' && echo PORT_OPEN || echo PORT_CLOSED
+          ssh-keyscan -T 10 109.69.21.87 >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -vv -o BatchMode=yes -o ConnectTimeout=10 \
+            -i ~/.ssh/id_ed25519 root@109.69.21.87 \
+            'hostname; docker info >/dev/null && echo docker-ok' 2>&1 | tail -40
