@@ -1,7 +1,11 @@
-# ACME-сертификаты Let's Encrypt выпускаются автоматически.
+# Сертификаты выпускает ZeroSSL: ACME-API Let's Encrypt недоступен с
+# российских IP (он за Cloudflare), а acme.zerossl.com работает.
+# EAB-креды ZeroSSL Caddy получает сам по адресу из email.
 # Домен задаётся в .env: APP_DOMAIN=example.ru
 {
 	admin off
+	email admin@stedam.ru
+	acme_ca https://acme.zerossl.com/v2/DV90
 }
 
 {$APP_DOMAIN:localhost} {
