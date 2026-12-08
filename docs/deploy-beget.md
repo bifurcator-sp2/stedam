@@ -94,11 +94,23 @@ docker compose -f prod.yaml up -d
 docker compose -f prod.yaml ps
 ```
 
-Сертификат выпускает Let's Encrypt, как только DNS начнёт указывать на
-сервер. Production-API закреплён на IPv4 через `extra_hosts` в
-`prod.yaml`: IPv6 на VPS не работает, а DNS отдаёт AAAA, из-за чего
-контейнер уходил в таймаут. ZeroSSL не подходит — регистрация из РФ
-недоступна.
+TLS-сертификат выпускается **вручную** через `acme.sh` (DNS-01): ACME-API
+Let's Encrypt из РФ заблокирован. Готовые файлы кладутся **вне репозитория**:
+
+```text
+/etc/stedam/certs/stedam.ru/fullchain.pem
+/etc/stedam/certs/stedam.ru/key.pem
+```
+
+Caddy монтирует `/etc/stedam/certs:/certs:ro`. Поэтому `git clean -fd` при
+деплое не может удалить сертификат. `deploy.yml` проверяет наличие файлов
+до перезапуска Caddy: без них деплой падает, а Caddy не уходит в
+restart-loop.
+
+При первом деплое на новом сервере положите файлы в `/etc/stedam/certs`
+заранее. Продление — тем же `acme.sh`, затем заменить файлы и
+`docker compose -f prod.yaml restart caddy`. Автоматического ACME в Caddy
+для этих доменов нет.
 
 Если на сервере уже работает хостовый nginx/apache на 80/443 (например, от
 старого деплоя без Docker), Caddy не сможет занять порты. Остановите старый
@@ -262,10 +274,13 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 * **502 Bad Gateway** — `docker compose -f prod.yaml logs app`; чаще всего
   ошибка в `.env` (неверный `APP_KEY`, нет доступа к БД) или права на
   `storage`.
-* **Caddy не выпускает сертификат** — проверьте A-запись, отсутствие AAAA,
-  что 80/443 открыты, и `docker compose -f prod.yaml logs caddy`. Если
-  таймауты `acme-v02.api.letsencrypt.org` — проверьте `extra_hosts` с
-  IPv4 в `prod.yaml` и что контейнер достаёт до этого IP.
+* **Caddy не стартует / restart-loop** — проверьте
+  `/etc/stedam/certs/stedam.ru/fullchain.pem` и `key.pem`, права
+  (`644`/`600`) и `docker compose -f prod.yaml logs caddy`. Ошибка
+  `open /certs/... no such file` означает, что файлы не смонтированы.
+* **Caddy не выпускает сертификат сам** — так и задумано: для этих доменов
+  стоит `tls /certs/...`, автоматический ACME отключён. Продление — вручную
+  через `acme.sh` (DNS-01), затем заменить файлы в `/etc/stedam/certs`.
 * **Изменили `.env` — ничего не произошло** — конфиг кэшируется при старте
   контейнера: `docker compose -f prod.yaml up -d --force-recreate`.
 * **Долгая загрузка/500 при больших файлах** — лимиты согласованы:
