@@ -196,6 +196,10 @@ services:
     # напрямую и выпускает/продлевает сертификаты. Приложение слушает
     # 127.0.0.1:8080 (см. app).
     network_mode: host
+    # Даже в host network DNS отдаёт AAAA, а IPv6 на VPS не работает.
+    # Закрепляем ACME-API на IPv4.
+    extra_hosts:
+      - "acme-v02.api.letsencrypt.org:172.65.32.248"
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN не задан в .env}
     volumes:
