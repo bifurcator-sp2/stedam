@@ -135,6 +135,11 @@ jobs:
           echo "==> Перезапуск стека"
           docker compose -f "$COMPOSE_FILE" up -d --remove-orphans --wait --wait-timeout 300
 
+          # Caddyfile примонтирован: compose не пересоздаёт caddy из-за его
+          # изменения, поэтому перезапускаем явно.
+          echo "==> Перезапуск Caddy"
+          docker compose -f "$COMPOSE_FILE" restart caddy
+
           echo "==> Чистка старых образов"
           docker image prune -f >/dev/null
 

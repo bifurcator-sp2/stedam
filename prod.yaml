@@ -190,7 +190,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      - "443:443/udp"
+      # HTTP/3 отключён в Caddyfile (protocols h1 h2): UDP 443
+      # нестабилен в российских сетях.
+      # - "443:443/udp"
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN не задан в .env}
     # ACME-API Let's Encrypt доступен только по IPv4: DNS отдаёт AAAA,

@@ -6,6 +6,12 @@
 	admin off
 	email admin@stedam.ru
 	acme_ca https://acme-v02.api.letsencrypt.org/directory
+
+	# HTTP/3 (QUIC) отключён: в российских сетях UDP 443 часто режется,
+	# из-за чего большие файлы и POST рвутся с PARTIAL_TRANSFER.
+	servers {
+		protocols h1 h2
+	}
 }
 
 {$APP_DOMAIN:localhost} {
