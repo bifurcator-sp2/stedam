@@ -15,6 +15,11 @@
 }
 
 {$APP_DOMAIN:localhost} {
+	# Сертификат выпущен acme.sh на хосте (LE API из РФ заблокирован)
+	# и смонтирован в /certs. Автоматический ACME Caddy для этих имён
+	# отключён наличием tls-файлов.
+	tls /certs/stedam.ru/fullchain.pem /certs/stedam.ru/key.pem
+
 	encode zstd gzip
 
 	# 100 МБ на файл + запас на multipart-обёртку.
@@ -39,5 +44,6 @@
 # Отдельный блок, а не SAN к основному: если DNS для www ещё не обновился,
 # апекс продолжает работать.
 www.{$APP_DOMAIN:localhost} {
+	tls /certs/stedam.ru/fullchain.pem /certs/stedam.ru/key.pem
 	redir https://{$APP_DOMAIN:localhost}{uri} permanent
 }
