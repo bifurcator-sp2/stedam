@@ -204,8 +204,9 @@ services:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN не задан в .env}
     volumes:
       - ./docker/prod/Caddyfile:/etc/caddy/Caddyfile:ro
-      # Сертификат кладётся на хост acme.sh (см. docs/deploy-beget.md).
-      - ./certs:/certs:ro
+      # Сертификат лежит ВНЕ репозитория, чтобы git clean при деплое
+      # не мог его удалить. Путь на сервере: /etc/stedam/certs.
+      - /etc/stedam/certs:/certs:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
