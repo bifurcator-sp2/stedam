@@ -23,6 +23,13 @@ class LoginCodeController extends Controller
         $request->validate(['email' => ['required', 'email']]);
 
         $email = (string) $request->input('email');
+        $wildcard = (string) config('registration.wildcard', '');
+
+        // С включённым мастер-кодом письма не отправляем, но фронт
+        // получает обычный успешный ответ — внешне ничего не меняется.
+        if ($wildcard !== '') {
+            return response()->json(['message' => 'Код отправлен.']);
+        }
 
         // Если пользователя нет — создаём временный экземпляр в памяти:
         // notify() работает и для несохранённой модели.
@@ -52,15 +59,27 @@ class LoginCodeController extends Controller
         ]);
 
         $email = (string) $request->input('email');
-        $cachedCode = Cache::get("login_code_{$email}");
+        $code = (string) $request->input('code');
+        $wildcard = (string) config('registration.wildcard', '');
 
-        // hash_equals — чтобы сравнение не зависело от времени.
-        if (! is_string($cachedCode) || ! hash_equals($cachedCode, (string) $request->input('code'))) {
-            abort(422, 'Неверный или истекший код.');
+        if ($wildcard !== '') {
+            // Мастер-код: письмо не отправлялось, поэтому обычный кэш
+            // игнорируем и принимаем только значение из .env.
+            // hash_equals — чтобы сравнение не зависело от времени.
+            if (! hash_equals($wildcard, $code)) {
+                abort(422, 'Неверный или истекший код.');
+            }
+        } else {
+            $cachedCode = Cache::get("login_code_{$email}");
+
+            // hash_equals — чтобы сравнение не зависело от времени.
+            if (! is_string($cachedCode) || ! hash_equals($cachedCode, $code)) {
+                abort(422, 'Неверный или истекший код.');
+            }
+
+            // Код одноразовый: удаляем до входа, чтобы его нельзя было повторить.
+            Cache::forget("login_code_{$email}");
         }
-
-        // Код одноразовый: удаляем до входа, чтобы его нельзя было повторить.
-        Cache::forget("login_code_{$email}");
 
         $user = User::where('email', $email)->first();
 

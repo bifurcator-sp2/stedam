@@ -24,6 +24,12 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request): Response
     {
+        // При включённом мастер-коде публичная регистрация закрыта.
+        // Ответ нейтральный, чтобы не раскрывать причину.
+        if ((string) config('registration.wildcard', '') !== '') {
+            abort(422, 'Не удалось завершить регистрацию.');
+        }
+
         $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
@@ -51,7 +57,6 @@ class RegisteredUserController extends Controller
          * Управляет ТОЛЬКО публичными ролями.
          * Непубличные роли (admin и т.п.) сохраняются без изменений.
          */
-
         $publicRoles = RoleController::getPublicRolesNames();
 
         if (empty($publicRoles)) {
@@ -59,7 +64,7 @@ class RegisteredUserController extends Controller
         }
 
         $validated = $request->validate([
-            'roles' => ['required', 'array', 'min:1', 'max:' . count($publicRoles)],
+            'roles' => ['required', 'array', 'min:1', 'max:'.count($publicRoles)],
             'roles.*' => ['string', Rule::in($publicRoles)],
         ]);
 
@@ -78,8 +83,7 @@ class RegisteredUserController extends Controller
 
         $user->syncRoles($finalRoles);
 
-        return response()->json(['roles'=>$finalRoles]);
+        return response()->json(['roles' => $finalRoles]);
 
     }
-
 }
