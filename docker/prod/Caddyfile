@@ -33,3 +33,10 @@
 		-Server
 	}
 }
+
+# www — отдельный сайт, чтобы получить свой сертификат и увести на апекс.
+# Отдельный блок, а не SAN к основному: если DNS для www ещё не обновился,
+# апекс продолжает работать.
+www.{$APP_DOMAIN:localhost} {
+	redir https://{$APP_DOMAIN:localhost}{uri} permanent
+}
