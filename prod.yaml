@@ -43,6 +43,10 @@ services:
       dockerfile: docker/prod/Dockerfile
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    # Caddy работает в host network (см. ниже) и ходит в приложение
+    # через локальный порт. Наружу порт не публикуется.
+    ports:
+      - "127.0.0.1:8080:80"
     depends_on:
       pgsql:
         condition: service_healthy
@@ -187,18 +191,13 @@ services:
   # --------------------------------------------------------------------------
   caddy:
     image: caddy:2-alpine
-    ports:
-      - "80:80"
-      - "443:443"
-      # HTTP/3 отключён в Caddyfile (protocols h1 h2): UDP 443
-      # нестабилен в российских сетях.
-      # - "443:443/udp"
+    # Host network: из Docker-сети контейнер не достучался до ACME-API
+    # Let's Encrypt (таймауты), а с хоста он доступен. Так Caddy ходит
+    # напрямую и выпускает/продлевает сертификаты. Приложение слушает
+    # 127.0.0.1:8080 (см. app).
+    network_mode: host
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN не задан в .env}
-    # ACME-API Let's Encrypt доступен только по IPv4: DNS отдаёт AAAA,
-    # а IPv6 на VPS не работает. Закрепляем production-адрес.
-    extra_hosts:
-      - "acme-v02.api.letsencrypt.org:172.65.32.248"
     volumes:
       - ./docker/prod/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -208,8 +207,6 @@ services:
         condition: service_healthy
     restart: unless-stopped
     logging: *logging
-    networks:
-      - backend
 
 networks:
   backend:
