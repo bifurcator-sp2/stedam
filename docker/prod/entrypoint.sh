@@ -22,7 +22,9 @@ fi
 
 # Конфиг кэшируется в самом контейнере при старте: значения приходят из
 # .env через env_file и различаются между стендами. После изменения .env
-# достаточно перезапустить контейнеры. APP_SKIP_CONFIG_CACHE=1 — отключить.
+# нужно ПЕРЕСОЗДАТЬ контейнер (up -d --force-recreate): restart не
+# перечитывает env_file и оставит старые переменные.
+# APP_SKIP_CONFIG_CACHE=1 — отключить.
 if [ "${APP_SKIP_CONFIG_CACHE:-0}" != "1" ]; then
     gosu "$APP_USER" php artisan config:cache --quiet
 fi
