@@ -25,6 +25,9 @@
 .env.backup
 .env.production
 .env.local
+
+# TLS-сертификаты (кладёт acme.sh на сервере, в git не хранятся)
+/certs/
 prod.env
 
 # ==================== Тесты и кэш ====================
