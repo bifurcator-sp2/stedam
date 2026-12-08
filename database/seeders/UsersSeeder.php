@@ -15,6 +15,9 @@ class UsersSeeder extends Seeder
      * Всем выдаются все существующие роли.
      *
      * Идемпотентно: можно запускать повторно, данные не задвоятся.
+     * на проде:
+     * dc run --rm -T app php artisan db:seed --class=UsersSeeder --force
+     * dcx db:seed --class=UsersSeeder --force
      */
     public function run(): void
     {

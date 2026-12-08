@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -255,6 +256,18 @@ class AppServiceProvider extends ServiceProvider
                         'code'    => 'too_many_checks'
                     ], 429, $headers);
                 });
+        });
+
+        // 3. Вход по одноразовому коду из письма. 6-значный код нельзя
+        // перебирать: ограничиваем и пару IP+email, и email целиком
+        // (на случай распределённого перебора с разных IP).
+        RateLimiter::for('login-code', function (Request $request) {
+            $email = Str::lower((string) $request->input('email'));
+
+            return [
+                Limit::perMinute(10)->by('ip:'.$request->ip().'|'.$email),
+                Limit::perMinute(30)->by('email:'.$email),
+            ];
         });
     }
 }

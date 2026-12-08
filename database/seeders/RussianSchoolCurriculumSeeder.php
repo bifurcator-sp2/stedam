@@ -5,7 +5,9 @@ namespace Database\Seeders;
 use App\Models\Taxonomy;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
-
+/*
+ * dcx db:seed --class=RussianSchoolCurriculumSeeder --force
+ * */
 class RussianSchoolCurriculumSeeder extends Seeder
 {
     private int $userId = 1;

@@ -23,82 +23,24 @@ use App\Http\Controllers\Api\TaxonomyController;
 use App\Http\Controllers\Api\TestsController;
 use App\Http\Controllers\Api\UserDataController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
+use App\Http\Controllers\Auth\LoginCodeController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\FilesController;
 use App\Models\AllowedDevice;
 use App\Models\User;
-use App\Notifications\LoginCodeNotification;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Str;
 
 // Запрос кода на почту
-Route::post('/auth/request-code', function (Request $request) {
-    $request->validate(['email' => 'required|email']);
+Route::post('/auth/request-code', [LoginCodeController::class, 'requestCode'])
+    ->middleware('throttle:6,1'); // Защита от спама (6 попыток в минуту)
 
-    $user = User::where('email', $request->email)->first();
-
-    // Если пользователь не найден, создаем временный экземпляр (в памяти, без сохранения в БД)
-    if (! $user) {
-        $user = new User([
-            'email' => $request->email,
-        ]);
-    }
-
-    // Генерируем 6-значный код
-    $code = rand(100000, 999999);
-
-    // Сохраняем в Redis на 15 минут
-    Cache::put("login_code_{$user->email}", (string) $code, now()->addMinutes(15));
-
-    // Отправляем письмо (метод notify работает и для несохраненных моделей)
-    $user->notify(new LoginCodeNotification($code));
-
-    return response()->json(['message' => 'Код отправлен.']);
-})->middleware('throttle:6,1'); // Защита от спама (6 попыток в минуту)
-
-// Проверка кода и вход
-Route::post('/auth/login-with-code', function (Request $request) {
-    $request->validate([
-        'email' => 'required|email',
-        'code' => 'required|string',
-    ]);
-
-    // 1. Сначала проверяем код в кэше
-    $cachedCode = Cache::get("login_code_{$request->email}");
-
-    if (! $cachedCode || $cachedCode !== $request->code) {
-        abort(422, 'Неверный или истекший код.');
-    }
-
-    // 2. Код верный, сразу удаляем его, чтобы нельзя было использовать повторно
-    Cache::forget("login_code_{$request->email}");
-
-    // 3. Ищем пользователя
-    $user = User::where('email', $request->email)->first();
-
-    // 4. Если пользователя нет — создаем его в базе
-    if (! $user) {
-        $user = User::create([
-            'email' => $request->email,
-            'name' => explode('@', $request->email)[0],
-            'password' => Hash::make(Str::random(16)),
-        ]);
-        $user->markEmailAsVerified();
-    }
-
-    // 5. Логиним пользователя (Laravel Sanctum выдаст сессию)
-    Auth::login($user);
-    $request->session()->regenerate();
-
-    return response()->json(['message' => 'Успешный вход']);
-});
+// Проверка кода и вход. Лимит против перебора 6-значного кода.
+Route::post('/auth/login-with-code', [LoginCodeController::class, 'login'])
+    ->middleware('throttle:login-code');
 
 Route::post('/register', [RegisteredUserController::class, 'store']);
 Route::post('/login', [AuthenticatedSessionController::class, 'store']);
