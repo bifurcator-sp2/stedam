@@ -130,7 +130,8 @@ jobs:
           }
 
           echo "==> Сборка образа"
-          docker compose -f "$COMPOSE_FILE" build
+          # Воркеры используют тот же образ, что и app, поэтому собираем app.
+          docker compose -f "$COMPOSE_FILE" build app
 
           echo "==> Бэкап перед миграциями"
           # На первом деплое миграций ещё нет — бэкапить нечего.
@@ -144,7 +145,11 @@ jobs:
           docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate --force
 
           echo "==> Перезапуск стека"
-          docker compose -f "$COMPOSE_FILE" up -d --remove-orphans --wait --wait-timeout 300
+          # --force-recreate: гарантированно перечитывает env_file (.env)
+          # и перезапускает воркеры с новым кодом. БД/Redis/Caddy не трогаем.
+          docker compose -f "$COMPOSE_FILE" up -d --remove-orphans \
+            --force-recreate --wait --wait-timeout 300 \
+            app queue-worker scheduler pre-grader requested-actions-worker
 
           # Caddyfile примонтирован: compose не пересоздаёт caddy из-за его
           # изменения, поэтому перезапускаем явно.
