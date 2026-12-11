@@ -24,11 +24,13 @@ Schedule::command('files:prune --model=blocks')
     ->runInBackground();
 
 // Создание недостающих оценок для завершённых прохождений — раз в минуту.
+// Без runInBackground(): фоновый процесс при рестарте контейнера может быть
+// убит до вызова schedule:finish, и withoutOverlapping-мьютекс останется в
+// Redis на 24 часа — команда перестанет запускаться, heartbeat устареет.
 Schedule::command('learn:make-grades')
     ->everyMinute()
     ->withoutOverlapping()
-    ->onOneServer()
-    ->runInBackground();
+    ->onOneServer();
 
 // Системная архивация устаревших прохождений — раз в сутки в 05:00.
 // Критерии — в config/learn.php (переопределяются через .env).
