@@ -77,7 +77,7 @@ jobs:
             echo "!!! Деплой завершился с ошибкой, последние логи app:"
             docker compose -f "$COMPOSE_FILE" logs --tail=100 app || true
           }
-          trap on_error ERR
+          trap 'on_error; exit 1' ERR
 
           echo "==> Проверки"
           test -d "$DEPLOY_PATH" || {
@@ -135,14 +135,17 @@ jobs:
 
           echo "==> Бэкап перед миграциями"
           # На первом деплое миграций ещё нет — бэкапить нечего.
-          if docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate:status >/dev/null 2>&1; then
-            docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan db:backup --verify
+          # </dev/null обязателен: иначе docker compose run вычитывает stdin,
+          # а туда передан сам этот bash-скрипт (bash -s). После бэкапа
+          # скрипт обрывался, и деплой молча останавливался.
+          if docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate:status </dev/null >/dev/null 2>&1; then
+            docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan db:backup --verify </dev/null
           else
             echo "База ещё не инициализирована — бэкап пропущен"
           fi
 
           echo "==> Миграции"
-          docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate --force
+          docker compose -f "$COMPOSE_FILE" run --rm -T app php artisan migrate --force </dev/null
 
           echo "==> Перезапуск стека"
           # --force-recreate: гарантированно перечитывает env_file (.env)
@@ -150,6 +153,19 @@ jobs:
           docker compose -f "$COMPOSE_FILE" up -d --remove-orphans \
             --force-recreate --wait --wait-timeout 300 \
             app queue-worker scheduler pre-grader requested-actions-worker
+
+          # Проверяем, что app реально пересоздан из нового образа.
+          APP_ID=$(docker compose -f "$COMPOSE_FILE" ps -q app)
+          if [ -z "$APP_ID" ]; then
+            echo "Контейнер app не найден после up -d"
+            exit 1
+          fi
+          CURRENT_IMAGE=$(docker inspect -f '{{.Image}}' "$APP_ID")
+          LATEST_IMAGE=$(docker image inspect stedam/app:latest -f '{{.Id}}')
+          if [ "$CURRENT_IMAGE" != "$LATEST_IMAGE" ]; then
+            echo "app не пересоздан: контейнер $CURRENT_IMAGE, образ $LATEST_IMAGE"
+            exit 1
+          fi
 
           # Caddyfile примонтирован: compose не пересоздаёт caddy из-за его
           # изменения, поэтому перезапускаем явно.
