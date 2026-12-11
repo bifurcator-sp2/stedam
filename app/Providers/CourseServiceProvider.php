@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Application\Course\Ports\CourseAssignmentRepositoryInterface;
+use App\Application\Course\Ports\CourseEnrollmentNotifierInterface;
 use App\Application\Course\Ports\CourseRepositoryInterface;
 use App\Application\Course\Ports\LearnPortInterface;
 use App\Application\Course\Ports\LessonReaderInterface;
@@ -16,6 +17,7 @@ use App\Domain\Course\Events\CourseChanged;
 use App\Domain\Learn\Events\LearnStatusChanged;
 use App\Infrastructure\Course\Adapters\LearnAdapter;
 use App\Infrastructure\Course\Adapters\LessonReaderAdapter;
+use App\Infrastructure\Course\Notifications\CourseEnrollmentNotifier;
 use App\Infrastructure\Course\Persistence\EloquentCourseAssignmentRepository;
 use App\Infrastructure\Course\Persistence\EloquentCourseRepository;
 use App\Listeners\Course\RecalculateOnCourseChanged;
@@ -42,6 +44,10 @@ final class CourseServiceProvider extends ServiceProvider
         );
         $this->app->bind(LearnPortInterface::class, LearnAdapter::class);
         $this->app->bind(LessonReaderInterface::class, LessonReaderAdapter::class);
+        $this->app->bind(
+            CourseEnrollmentNotifierInterface::class,
+            CourseEnrollmentNotifier::class,
+        );
 
         $this->bindStrategy(GradeStrategyInterface::class);
         $this->bindStrategy(CompletionStrategyInterface::class);

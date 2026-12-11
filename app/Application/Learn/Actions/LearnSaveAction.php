@@ -10,7 +10,9 @@ use App\Application\Learn\Exceptions\LearnAccessDenied;
 use App\Application\Learn\Ports\LearnAnswersWriterInterface;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Domain\Learn\Entities\Learn;
+use App\Domain\Learn\Events\LearnSaved;
 use App\Domain\Learn\Exceptions\LearnNotFound;
+use Illuminate\Support\Facades\Event;
 
 /**
  * Сохранение ответов ученика (штрихи) в своё прохождение.
@@ -50,6 +52,14 @@ final readonly class LearnSaveAction
         }
 
         $this->answersWriter->replaceRawAnswers($learn->id(), $data->answers);
+
+        // Служебный push учителю (автору урока, если он учитель ученика).
+        // Каждое серверное сохранение — отдельный сигнал; слушатель в очереди.
+        Event::dispatch(new LearnSaved(
+            learnId: $learn->id(),
+            lessonId: $learn->lessonId(),
+            studentId: $learn->userId(),
+        ));
 
         return $learn;
     }

@@ -15,8 +15,11 @@ final class FakeLearnCommentWriter implements LearnCommentWriterInterface
     /** @var list<array{learnId: int, comment: list<array<string, mixed>>}> */
     public array $calls = [];
 
-    public function replaceGraderComment(LearnId $learnId, array $comment): void
+    public function replaceGraderComment(LearnId $learnId, array $comment): bool
     {
         $this->calls[] = ['learnId' => $learnId->value, 'comment' => $comment];
+
+        // Фейк не хранит состояние — считаем, что любая запись «изменила» его.
+        return true;
     }
 }

@@ -22,6 +22,7 @@ use Tests\Support\Fakes\FakeTransactionManager;
 use Tests\Support\Fakes\InMemoryCourseAssignmentRepository;
 use Tests\Support\Fakes\InMemoryCourseRepository;
 use Tests\Support\Fakes\InMemoryLessonReader;
+use Tests\Support\Fakes\RecordingCourseEnrollmentNotifier;
 
 /**
  * Набор подмен для тестов Application-слоя курсов.
@@ -46,6 +47,8 @@ final class CourseScene
 
     public InMemoryLessonReader $lessons;
 
+    public RecordingCourseEnrollmentNotifier $notifications;
+
     public int $nextCourseId = 1;
 
     public function __construct()
@@ -55,6 +58,7 @@ final class CourseScene
         $this->courses = new InMemoryCourseRepository();
         $this->assignments = new InMemoryCourseAssignmentRepository();
         $this->lessons = new InMemoryLessonReader();
+        $this->notifications = new RecordingCourseEnrollmentNotifier();
     }
 
     /**

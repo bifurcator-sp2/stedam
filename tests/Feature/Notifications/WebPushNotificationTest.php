@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Models\PushSubscription;
 use App\Models\User;
 use App\Notifications\RequestedActions\RequestedActionNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Support\Facades\Event;
 use Laravel\Sanctum\Sanctum;
 
@@ -28,7 +30,7 @@ it('шлёт push, когда уведомление доставлено в dat
     $payload = ['type' => 'request', 'title' => 'Запрос', 'text' => 'Текст'];
 
     // Хук WebPush должен быть зарегистрирован на NotificationSent.
-    expect(Event::hasListeners(\Illuminate\Notifications\Events\NotificationSent::class))->toBeTrue();
+    expect(Event::hasListeners(NotificationSent::class))->toBeTrue();
 
     $user->notify(new RequestedActionNotification($payload, ['database']));
 
@@ -82,6 +84,31 @@ it('авторизованный пользователь сохраняет п�
 
     $this->deleteJson('/api/push/subscriptions', ['endpoint' => $body['endpoint']])->assertOk();
     expect($user->pushSubscriptions()->count())->toBe(0);
+});
+
+it('перепривязывает существующую подписку к новому пользователю', function (): void {
+    $first = User::factory()->create();
+    $second = User::factory()->create();
+
+    $body = [
+        'endpoint' => 'https://fcm.googleapis.com/wp/shared-device',
+        'keys' => ['p256dh' => 'p256dh-val', 'auth' => 'auth-val'],
+    ];
+
+    Sanctum::actingAs($first);
+    $this->postJson('/api/push/subscriptions', $body)->assertCreated();
+
+    expect(PushSubscription::query()->where('endpoint', $body['endpoint'])->first()->user_id)
+        ->toBe($first->id);
+
+    // На общем устройстве вошёл другой аккаунт — подписка должна уйти ему.
+    Sanctum::actingAs($second);
+    $this->postJson('/api/push/subscriptions', $body)->assertCreated();
+
+    $subscriptions = PushSubscription::query()->where('endpoint', $body['endpoint'])->get();
+
+    expect($subscriptions)->toHaveCount(1)
+        ->and($subscriptions->first()->user_id)->toBe($second->id);
 });
 
 it('валидация подписки', function (): void {

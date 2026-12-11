@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Enums;
 
+use App\Notifications\Courses\CourseAssignmentNotification;
+use App\Notifications\Learn\StudentDoneLearnNotification;
 use App\Notifications\RequestedActions\RequestedActionNotification;
 
 /**
@@ -40,16 +42,24 @@ enum NotificationType: string
 {
     // FQCN уходит в value; короткое имя = имя кейса.
     case RequestedAction = RequestedActionNotification::class;
+    case CourseAssignment = CourseAssignmentNotification::class;
+    case StudentDoneLearn = StudentDoneLearnNotification::class;
 
     /**
      * Короткое имя класса уведомления (basename FQCN).
      *
      * Именно оно отдаётся в `data.*.type` и является ключом справочника `types`.
-     * Совпадает с именем кейса — так удобнее читать глазами.
+     * Обычно совпадает с именем кейса; для отдельных уведомлений может
+     * задаваться явно (StudentDoneLearn → studentDoneLearn).
      */
     public function shortName(): string
     {
-        return $this->name;
+        return match ($this) {
+            // Для этого уведомления наружу отдаём ровно `studentDoneLearn`
+            // (так его ждёт SPA/шаблон), а не длинное имя класса.
+            self::StudentDoneLearn => 'studentDoneLearn',
+            default => $this->name,
+        };
     }
 
     /**

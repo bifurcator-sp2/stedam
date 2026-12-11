@@ -19,13 +19,15 @@ use Illuminate\Database\Eloquent\Builder;
  * сначала самые свежие, id добивает строки с одинаковой меткой времени.
  *
  * Числовой ввод ищется и по id заявки, и по id получателя из payload.consumers.
- * Нечисловой — по email/ФИО получателей из payload.consumers (подстрока, от
- * 3 символов, id сравниваются как текст). Регистронезависимость — `ILIKE`.
+ * Нечисловой — по email (ПОЛНОЕ совпадение) или ФИО (подстрока) получателей
+ * из payload.consumers, от 3 символов. Регистронезависимость — `lower()` и
+ * `ILIKE`.
  */
 final class EloquentRequestedActionsQuery implements RequestedActionsQueryInterface
 {
     /**
-     * Получатели, подходящие под поиск: email/ФИО (подстрока).
+     * Получатели, подходящие под поиск: email (полное совпадение, без учёта
+     * регистра) или ФИО (подстрока).
      *
      * `jsonb_array_elements_text` разворачивает массив id из payload;
      * COALESCE — чтобы пользователь без user_data не выпадал из JOIN.
@@ -37,7 +39,7 @@ final class EloquentRequestedActionsQuery implements RequestedActionsQueryInterf
               FROM jsonb_array_elements_text(requested_actions.payload -> 'consumers') AS consumer(id)
               LEFT JOIN users  AS cu ON cu.id::text = consumer.id
               LEFT JOIN user_data AS cud ON cud.user_id = cu.id
-             WHERE cu.email ILIKE ? ESCAPE '\'
+             WHERE lower(cu.email) = ?
                 OR COALESCE(cud.first_name, '') ILIKE ? ESCAPE '\'
                 OR COALESCE(cud.last_name, '') ILIKE ? ESCAPE '\'
                 OR COALESCE(cud.middle_name, '') ILIKE ? ESCAPE '\'
@@ -100,11 +102,13 @@ final class EloquentRequestedActionsQuery implements RequestedActionsQueryInterf
                         ->orWhereRaw(self::SEARCH_CONSUMER_IDS_SQL, [$search]);
                 });
             } else {
-                $like = '%' . self::escapeLike($search) . '%';
+                // Email — полное совпадение; ФИО — подстрока (ILIKE).
+                $email = mb_strtolower($search);
+                $like = '%' . self::escapeLike($email) . '%';
 
                 $query->whereRaw(
                     self::SEARCH_CONSUMERS_SQL,
-                    [$like, $like, $like, $like],
+                    [$email, $like, $like, $like],
                 );
             }
         }

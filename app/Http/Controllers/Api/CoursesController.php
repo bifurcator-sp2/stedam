@@ -65,6 +65,46 @@ final readonly class CoursesController
      */
     public function index(Request $request, ListCoursesAction $action): JsonResponse
     {
+        return $this->courseListing($request, $action, $this->contextResolver->resolve());
+    }
+
+    /**
+     * GET /api/courses/student-courses — курсы, на которые текущий
+     * пользователь подписан как ученик (его назначения).
+     *
+     * Формат ответа, фильтры (tax_id, search) и пагинация — ровно как у
+     * index(): общий код в courseListing(). Отличие одно: смотрящий
+     * принудительно считается учеником, даже если у пользователя есть
+     * более сильная роль (teacher/admin/headteacher). Поэтому список
+     * содержит только назначения — без «своих» курсов и без системных,
+     * которые пользователю не назначены.
+     *
+     * Метод назван snake_case, потому что так на него ссылается маршрут
+     * в routes/api.php.
+     */
+    public function student_courses(Request $request, ListCoursesAction $action): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return $this->courseListing(
+            $request,
+            $action,
+            CourseViewerContext::student(new UserId((int) $user->id)),
+        );
+    }
+
+    /**
+     * Общий листинг курсов: валидация query, вызов Action и сборка ответа.
+     *
+     * Вынесен из index(), чтобы student_courses() отдавал ровно тот же
+     * формат и тот же поиск, а не свою копию контракта.
+     */
+    private function courseListing(
+        Request $request,
+        ListCoursesAction $action,
+        CourseViewerContext $viewer,
+    ): JsonResponse {
         $validated = $request->validate([
             'tax_id' => ['nullable', 'integer'],
             'search' => ['nullable', 'string', 'max:255'],
@@ -76,7 +116,7 @@ final readonly class CoursesController
         $page = max(1, (int) ($validated['page'] ?? 1));
 
         $paginator = $action->execute(
-            viewer: $this->contextResolver->resolve(),
+            viewer: $viewer,
             taxId: isset($validated['tax_id']) ? new TaxonomyId((int) $validated['tax_id']) : null,
             search: $validated['search'] ?? null,
             page: $page,
@@ -243,7 +283,8 @@ final readonly class CoursesController
      * Поиск и пагинация — как у GET /api/users (`CommunityController::users`):
      *   - `search` пустой или < 3 символов — без поиска;
      *   - `search` = число — поиск по id ученика;
-     *   - `search` строка ≥ 3 символов — вхождения по email и ФИО;
+     *   - `search` строка ≥ 3 символов — полное совпадение по email и
+     *     вхождения по ФИО;
      *   - `page`/`per_page` — simple-пагинация, `per_page` в 1..100.
      * Ответ 200: `{ data: CourseAssignment[], meta: {...} }` (meta — как в
      * GET /users), см. §1.3.
@@ -415,8 +456,8 @@ final readonly class CoursesController
      * Разбор query-параметра `search` — ровно как в GET /users.
      *
      * Пустая строка или строка короче 3 символов — «поиска нет» (null).
-     * Число → поиск по id ученика. Строка ≥ 3 символов → вхождения по
-     * email/ФИО.
+     * Число → поиск по id ученика. Строка ≥ 3 символов → полное совпадение
+     * по email и вхождения по ФИО.
      *
      * @return array{0: ?string, 1: bool} [search, searchById]
      */

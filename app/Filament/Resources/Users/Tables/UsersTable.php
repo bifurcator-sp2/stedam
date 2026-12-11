@@ -8,6 +8,7 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class UsersTable
 {
@@ -22,7 +23,9 @@ class UsersTable
 
                 TextColumn::make('email')
                     ->label('Email')
-                    ->searchable()
+                    // Email — только полное совпадение (без учёта регистра).
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query
+                        ->whereRaw('lower(users.email) = ?', [mb_strtolower($search)]))
                     ->sortable()
                     ->copyable(),
 

@@ -59,7 +59,7 @@ final readonly class ListRequestedActionsAction
     /**
      * Поиск: пустая строка или строка короче 3 символов — «поиска нет».
      * «12» → поиск по id заявки и по id получателя из payload.consumers;
-     * «ivan» → вхождения по email/ФИО получателей.
+     * «ivan» → полное совпадение по email, вхождения по ФИО получателей.
      *
      * @return array{0: ?string, 1: bool}
      */

@@ -13,6 +13,7 @@ interface TeacherStudentsQueryInterface
 {
     /**
      * @param list<int> $studentIds ученики (уже отфильтрованный scope, без смотрящего)
+     * @param ?string $search подстрока имени или ПОЛНЫЙ email ученика
      * @return PaginatedResult<object> элементы — DTO StudentSummary
      */
     public function paginate(

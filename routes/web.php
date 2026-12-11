@@ -1,6 +1,9 @@
 <?php
 
+use App\Http\Controllers\HealthMetricsController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/metrics', HealthMetricsController::class);
 
 
 Route::get('/app/{any?}', function () {

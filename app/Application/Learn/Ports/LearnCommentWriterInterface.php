@@ -21,7 +21,13 @@ interface LearnCommentWriterInterface
      *
      * $comment передаётся как есть, без интерпретации структуры.
      *
+     * Возвращает true, только если сохранённое значение действительно
+     * изменилось (семантическое сравнение JSON: порядок ключей объектов
+     * не важен, пустой массив эквивалентен NULL). Повторное сохранение
+     * тех же штрихов возвращает false — на этом основана отправка push
+     * ученику только при реальном изменении комментариев.
+     *
      * @param list<array<string, mixed>> $comment
      */
-    public function replaceGraderComment(LearnId $learnId, array $comment): void;
+    public function replaceGraderComment(LearnId $learnId, array $comment): bool;
 }

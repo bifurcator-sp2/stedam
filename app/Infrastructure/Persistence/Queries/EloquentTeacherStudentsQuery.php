@@ -52,10 +52,14 @@ final class EloquentTeacherStudentsQuery implements TeacherStudentsQueryInterfac
             ->orderBy('id');
 
         if ($search !== null && trim($search) !== '') {
-            $like = '%'.trim($search).'%';
-            $query->where(function (Builder $q) use ($like) {
+            $term = trim($search);
+            $like = '%'.$term.'%';
+
+            // Имя — подстрока; email — только полное совпадение (без учёта
+            // регистра), иначе поиск находил бы похожие адреса.
+            $query->where(function (Builder $q) use ($term, $like) {
                 $q->where('name', 'ILIKE', $like)
-                    ->orWhere('email', 'ILIKE', $like);
+                    ->orWhereRaw('lower(users.email) = ?', [mb_strtolower($term)]);
             });
         }
 

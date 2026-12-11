@@ -46,8 +46,8 @@ final readonly class RequestedActionsController
      * GET /requested-actions?search=<...>&statuses[]=pending&handlers[]=StudentToTeacher&page=1&per_page=20
      *
      *   — search: сначала пробуем привести к int — при успехе поиск по
-     *     requested_actions.id; иначе ищем вхождения (от 3 символов) по
-     *     id/email/ФИО получателей из payload.consumers;
+     *     requested_actions.id; иначе — по id получателя, полному email или
+     *     вхождениям в ФИО получателей из payload.consumers (от 3 символов);
      *   — statuses: фильтр по статусам (created/pending/approved/rejected/done/error);
      *   — handlers: фильтр по типам заявок (alias обработчика).
      *

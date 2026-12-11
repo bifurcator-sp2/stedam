@@ -252,6 +252,7 @@ Route::middleware('auth:sanctum')->prefix('courses')->group(function () {
 
 
     // Курс
+    Route::get('/student-courses', [$c, 'student_courses']);
     Route::get('/', [$c, 'index']);
     Route::post('/', [$c, 'store']);
     Route::get('/{courseId}', [$c, 'show'])->whereNumber('courseId');

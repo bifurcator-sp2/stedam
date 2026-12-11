@@ -91,9 +91,16 @@ final readonly class EloquentRelationsQuery implements RelationsQueryInterface
         }
 
         $query = User::query()
-            ->with(['userData.country'])
-            // Администраторы в списки пользователей не попадают.
-            ->whereDoesntHave('roles', fn ($q) => $q->where('name', 'admin'));
+            ->with(['userData.country']);
+
+        // Администраторы в общие списки пользователей не попадают, но
+        // явный фильтр по ролям важнее: если вызывающая сторона сама
+        // просит roles[]=teacher, аккаунт с ролями admin+teacher должен
+        // находиться. Иначе исключение админов молча перекрывало бы
+        // запрошенную роль (и roles[]=admin всегда давал бы пусто).
+        if ($filter->roleNames === []) {
+            $query->whereDoesntHave('roles', fn ($q) => $q->where('name', 'admin'));
+        }
 
         if ($filter->relation !== null) {
             $view = $filter->relation;
@@ -148,6 +155,11 @@ final readonly class EloquentRelationsQuery implements RelationsQueryInterface
     /**
      * Поиск по id / email / ФИО — как в общем списке пользователей.
      *
+     * Email ищется ТОЛЬКО ПОЛНЫМ совпадением (без учёта регистра): иначе
+     * «bifurcator@yandex.ru» находил бы и похожие адреса. ФИО — по-прежнему
+     * вхождения. Выражение lower(email) = ? совпадает с GIN-индексом
+     * users_email_trgm_idx и использует его.
+     *
      * @param \Illuminate\Database\Eloquent\Builder<User> $query
      */
     private function applySearch($query, UserListFilter $filter): void
@@ -162,10 +174,11 @@ final readonly class EloquentRelationsQuery implements RelationsQueryInterface
             return;
         }
 
-        $like = self::escapeLike(mb_strtolower($filter->search));
+        $search = mb_strtolower($filter->search);
+        $like = self::escapeLike($search);
 
-        $query->where(function ($q) use ($like) {
-            $q->whereRaw('lower(users.email) like ?', ["%{$like}%"])
+        $query->where(function ($q) use ($search, $like) {
+            $q->whereRaw('lower(users.email) = ?', [$search])
                 ->orWhereHas('userData', function ($data) use ($like) {
                     $data->whereRaw('lower(user_data.first_name) like ?', ["%{$like}%"])
                         ->orWhereRaw('lower(user_data.last_name) like ?', ["%{$like}%"])

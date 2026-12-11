@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\PushSubscriptionsController;
 
-use App\Http\Controllers\Api\PushSubscriptionsController;
+use App\Models\PushSubscription;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -35,9 +35,12 @@ class StorePushSubscriptionAction
 
         $user = $request->user();
 
-        $user->pushSubscriptions()->updateOrCreate(
+        // Ищем по endpoint глобально, а не в relation текущего пользователя:
+        // на общем устройстве подписка уже может принадлежать другому юзеру.
+        PushSubscription::query()->updateOrCreate(
             ['endpoint' => $validated['endpoint']],
             [
+                'user_id' => $user->id,
                 'public_key' => $validated['keys']['p256dh'],
                 'auth_token' => $validated['keys']['auth'],
                 'content_encoding' => $validated['content_encoding'] ?? 'aes128gcm',

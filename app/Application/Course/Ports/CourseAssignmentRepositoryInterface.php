@@ -35,9 +35,10 @@ interface CourseAssignmentRepositoryInterface
      *
      * Поиск и семантика — как у GET /users (Community): пустая строка или
      * строка короче 3 символов — «поиска нет»; число → поиск по users.id;
-     * строка от 3 символов → вхождения по email и ФИО (first_name, last_name,
-     * middle_name). Пагинация без COUNT (выборка perPage+1 строки, `total`
-     * приблизительный — достаточно для meta/has_more_pages).
+     * строка от 3 символов → ПОЛНОЕ совпадение по email и вхождения по ФИО
+     * (first_name, last_name, middle_name). Пагинация без COUNT (выборка
+     * perPage+1 строки, `total` приблизительный — достаточно для
+     * meta/has_more_pages).
      *
      * @param ?string $search нормализованный запрос (null — без поиска)
      * @param bool $searchById поиск только по users.id

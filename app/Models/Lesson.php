@@ -34,6 +34,23 @@ class Lesson extends Model
         'is_proc'  => 'boolean',
     ];
 
+    /**
+     * Расшифровка токена `$lesson` для фронта: {id, title}.
+     *
+     * В текстах уведомлений урок вставляется плейсхолдером `$lesson`, а не
+     * названием: фронт сам рисует ссылку по id. Пара к `User::token()`
+     * (`$user` → {id, name}).
+     *
+     * @return array{id: int|null, title: string}
+     */
+    public function token(): array
+    {
+        return [
+            'id' => $this->id,
+            'title' => (string) $this->title,
+        ];
+    }
+
     // ==================== Связи ====================
 
     public function owner(): BelongsTo

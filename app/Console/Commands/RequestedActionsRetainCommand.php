@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Application\RequestedActions\Actions\DropOrphanLeavesAction;
 use App\Application\RequestedActions\Actions\RetainActiveLeavesAction;
+use App\Infrastructure\Health\HealthHeartbeatWriter;
 use Illuminate\Console\Command;
 
 /**
@@ -25,6 +26,7 @@ final class RequestedActionsRetainCommand extends Command
     public function handle(
         DropOrphanLeavesAction $orphans,
         RetainActiveLeavesAction $retain,
+        HealthHeartbeatWriter $heartbeat,
     ): int {
         $orphansBefore = $orphans->execute();
         $dropped = $retain->execute($this->option('months') !== null ? (int) $this->option('months') : null);
@@ -40,6 +42,12 @@ final class RequestedActionsRetainCommand extends Command
         foreach ($dropped as $leaf) {
             $this->line("  dropped: {$leaf}");
         }
+
+        $heartbeat->write('cron.requested_actions_retain', 'ok', [
+            'orphans_before' => count($orphansBefore),
+            'dropped' => count($dropped),
+            'orphans_after' => count($orphansAfter),
+        ]);
 
         return self::SUCCESS;
     }

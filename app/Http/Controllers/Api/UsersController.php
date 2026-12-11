@@ -15,8 +15,8 @@ class UsersController
      * GET /users?search=<...>&roles[]=teacher&roles[]=student&page=1&per_page=20
      *
      *   — search: сначала пробуем привести к int — при успехе поиск по users.id;
-     *     иначе ищем вхождения (от 3 символов) по users.email и
-     *     user_data.first_name/last_name/middle_name;
+     *     иначе email ищется полным совпадением, а по
+     *     user_data.first_name/last_name/middle_name — вхождения (от 3 символов);
      *   — roles: пользователь обязан иметь ВСЕ указанные роли.
      */
     public function list(Request $request, ListUsersAction $listUsers): JsonResponse

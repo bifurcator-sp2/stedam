@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\Health\QueueWorkerHeartbeatJob;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -79,3 +80,30 @@ Schedule::command('requested-actions:stale-recovery')
     ->withoutOverlapping()
     ->onOneServer()
     ->runInBackground();
+
+// ---------------------------------------------------------------------------
+// Health checks: история, алерты админам, heartbeat'ы.
+// ---------------------------------------------------------------------------
+// Без withoutOverlapping/onOneServer: они используют Cache (Redis), а
+// health:check должен запускаться и при недоступном Redis. Защита от
+// наложения — файловый flock внутри команды.
+Schedule::command('health:check')
+    ->everyMinute()
+    ->runInBackground();
+
+Schedule::command('health:prune')
+    ->dailyAt('04:30')
+    ->withoutOverlapping()
+    ->onOneServer();
+
+// Scheduler жив, даже если отдельные проверки падают. Без cache-локов:
+// heartbeat должен писаться и при недоступном Redis.
+Schedule::command('health:heartbeat scheduler')
+    ->everyMinute();
+
+// Доказательство, что queue-worker разбирает очередь: job пишет heartbeat.
+Schedule::call(static fn () => QueueWorkerHeartbeatJob::dispatch())
+    ->name('health:queue-worker-heartbeat')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->onOneServer();

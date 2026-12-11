@@ -239,45 +239,88 @@ RequestedActionsController реализует фабрику, которая р�
 
 ## Запуск воркеров: локально (Sail) и на проде (Supervisor)
 
-Асинхронную часть механизма обслуживают Artisan-команды. Каждая command — **периодическая**: она забирает батч, делает шаг и завершается. Цикл «как часто запускать» накладывается снаружи; в коде его держат `routes/console.php` (`Schedule::command(...)->everyMinute()/->hourly()/->dailyAt(...)`, все с `withoutOverlapping()->onOneServer()->runInBackground()`).
+Асинхронную часть механизма обслуживает один долгоживущий процесс —
+`requested-actions:work`. Внутри цикла он крутит горячий путь (`messaging` +
+`handle-approved` каждые `--sleep` секунд) и обслуживание (`retain` +
+`prune-complete` + `stale-recovery` каждые `--maintenance-interval` секунд),
+пишет heartbeat, корректно завершается по `SIGTERM`/`SIGINT` и выходит с кодом
+1 после `max_consecutive_failures` неудачных циклов подряд (чтобы
+`restart: unless-stopped` перезапустил контейнер). `requested-actions:health`
+читает heartbeat и отвечает Docker'у, действительно ли воркер работает.
 
-| Команда | Назначение | Где крутится |
+Отдельные команды остаются: это и шаги демона, и ручной инструмент для
+разбора инцидентов.
+
+| Команда | Назначение | Кто запускает |
 |---|---|---|
-| `requested-actions:messaging` | `created` → уведомления в очередь → `pending` | каждую минуту |
-| `requested-actions:handle-approved` | физическое `handle()` для `approved` | каждую минуту |
-| `requested-actions:retain` | `DETACH CONCURRENTLY` + `DROP` старых листьев активной ветки | раз в час |
-| `requested-actions:prune-complete` | то же для завершённой ветки | раз в сутки |
-| `requested-actions:stale-recovery` | зависшие `approved` → `error` | раз в сутки |
+| `requested-actions:work` | демон: горячий путь + обслуживание + heartbeat | контейнер `requested-actions-worker` |
+| `requested-actions:health` | проверка heartbeat, exit 0/1 | Docker healthcheck |
+| `requested-actions:messaging` | `created` → уведомления в очередь → `pending` | `work` каждые `--sleep` (5 с) |
+| `requested-actions:handle-approved` | физическое `handle()` для `approved` | `work` каждые `--sleep` |
+| `requested-actions:retain` | `DETACH CONCURRENTLY` + `DROP` старых листьев активной ветки | `work` каждые `--maintenance-interval` |
+| `requested-actions:prune-complete` | то же для завершённой ветки | `work` каждые `--maintenance-interval` |
+| `requested-actions:stale-recovery` | зависшие `approved` → `error` | `work` каждые `--maintenance-interval` |
 
-> `schedule:run` только **ставит** команды в очередь (`runInBackground`) — их исполняет `queue-worker`. Поэтому на проде обязательны **и** шедулер, **и** queue-worker, иначе `messaging`/`handle-approved` не выполнятся.
+> Демон рассчитан на **один экземпляр**. `messaging` забирает батч без
+> удержания блокировки на время обработки, поэтому вторая копия может
+> разослать одно и то же уведомление дважды.
 
 ### Локально: Sail (`compose.yaml`)
 
-Автостарт вместе с `./vendor/bin/sail up`. `scheduler` уже в `compose.yaml`; отдельный сервис `requested-actions-worker` (по образцу `pre-grader`) крутит каждую команду в shell-цикле (у команд нет `--sleep`-опции):
+`requested-actions-worker` — обычный сервис с PID 1 = php (а не `sh`): ошибка
+шага видна процессу, `restart: unless-stopped` реально перезапускает, а
+healthcheck опирается на heartbeat, а не на «контейнер запущен».
 
 ```yaml
 requested-actions-worker:
     image: 'sail-8.5/app'
-    entrypoint: [ '/bin/sh', '-c' ]
-    command:
-        - >
-          while true; do sleep 5; php artisan requested-actions:handle-approved >/proc/1/fd/1 2>&1; php artisan requested-actions:messaging >/proc/1/fd/1 2>&1; done &
-          while true; do sleep 60; php artisan requested-actions:retain >/proc/1/fd/1 2>&1; php artisan requested-actions:prune-complete >/proc/1/fd/1 2>&1; php artisan requested-actions:stale-recovery >/proc/1/fd/1 2>&1; done &
-          wait
-    depends_on:
-        redis: { condition: service_healthy }
-        pgsql:  { condition: service_healthy }
+    entrypoint: [ ]
+    command: [ 'php', '/var/www/html/artisan', 'requested-actions:work' ]
+    init: true
+    stop_grace_period: 60s
+    healthcheck:
+        test: [ 'CMD', 'php', '/var/www/html/artisan', 'requested-actions:health' ]
+        interval: 15s
+        timeout: 10s
+        retries: 3
+        start_period: 40s
     restart: unless-stopped
 ```
 
-Это локальный аналог «supervisor + расписание»: быстро (5с) — горячий путь, раз в минуту — тяжёлые retention/stale.
+Параметры — `config/requested_actions.php` → `worker` (env
+`REQUESTED_ACTIONS_WORKER_*`): пауза горячего цикла, интервал обслуживания,
+`max-time` до планового перезапуска, порог ошибок, путь heartbeat и пороги
+healthcheck'а.
+
+### Прод: Docker (`prod.yaml`)
+
+```yaml
+requested-actions-worker:
+    <<: *app
+    init: true
+    stop_grace_period: 60s
+    command: ["php", "artisan", "requested-actions:work"]
+    healthcheck:
+        test: ["CMD", "php", "artisan", "requested-actions:health"]
+        interval: 15s
+        timeout: 10s
+        retries: 3
+        start_period: 40s
+```
+
+Heartbeat лежит в `storage/framework/requested-actions-worker.heartbeat` (том
+`storage`), поэтому переживает пересоздание контейнера и читается healthcheck'ом
+без обращения к БД. Важно: healthcheck проверяет только сам воркер — свежесть
+цикла и число ошибок подряд, а не бизнес-состояние заявок. Дополнительно стоит
+держать алерт на «есть `created` старше N минут»: это единственный симптом,
+который не виден ни heartbeat'у, ни healthcheck'у.
 
 ### Прод: Supervisor (Linux/VM, не Docker)
 
 1. **Пользователь и каталог.** Супервизор держит процессы под системным пользователем (не root), `directory` — корень Laravel; `WWWUSER`-по-аналогии это владелец `storage/`/`bootstrap/cache`.
 2. **Шедулер.** Один процесс: `php artisan schedule:work` (в Laravel live, под restart) **или** крон `* * * * * cd /var/www/app && php artisan schedule:run >> /dev/null 2>&1`. Не дублируйте оба способа.
 3. **Очереди.** Слушатель `queue:work` на connection `redis` (прод), с `--tries`/`--backoff`/`--max-time`; перезапуск по деплою через `queue:restart`.
-4. **Воркеры заявок.** Две программы: `retain`/`prune`/`stale` — `numprocs=1` (переключатель без наложения) или `numprocs=1` + цикл с `sleep`; `messaging`/`handle-approved` — можно `numprocs>1`, потому что батчи берутся под `FOR UPDATE SKIP LOCKED` и **идемпотентны** (`withoutOverlapping` в супервизоре сузит параллелизм — если нужен throughput, снимайте `numprocs=1`).
+4. **Воркеры заявок.** Один процесс `php artisan requested-actions:work` под `autorestart=true`: он сам крутит и горячий путь, и retention/prune/stale. Периодичность — опциями `--sleep`/`--maintenance-interval`, перезапуск по расписанию — `--max-time`. Второй экземпляр не поднимайте: `messaging` забирает батч без удержания блокировки и возможны дубли уведомлений. Если нужен throughput именно `handle-approved`, его можно вынести отдельными процессами, но не вместо демона, а вместе с ним — и понимая, что `messaging` остаётся однопоточным.
 
 Пример `/etc/supervisor/conf.d/requested-actions.conf`:
 
@@ -307,66 +350,29 @@ stopwaitsecs=3600
 redirect_stderr=true
 stdout_logfile=/var/log/app/ledger-queue.log
 
-[program:ra-messaging]
-command=php artisan requested-actions:messaging
+[program:ra-work]
+command=php artisan requested-actions:work
 directory=/var/www/app
 autostart=true
 autorestart=true
 user=www-data
 startsecs=10
+stopasgroup=true
+killasgroup=true
+stopwaitsecs=60
 redirect_stderr=true
-stdout_logfile=/var/log/app/ledger-ra-messaging.log
-
-[program:ra-handle-approved]
-command=php artisan requested-actions:handle-approved
-directory=/var/www/app
-autostart=true
-autorestart=true
-user=www-data
-startsecs=10
-redirect_stderr=true
-stdout_logfile=/var/log/app/ledger-ra-handle-approved.log
-
-[program:ra-retain]
-command=php artisan requested-actions:retain
-directory=/var/www/app
-autostart=true
-autorestart=true
-user=www-data
-startsecs=10
-redirect_stderr=true
-stdout_logfile=/var/log/app/ledger-ra-retain.log
-
-[program:ra-prune-complete]
-command=php artisan requested-actions:prune-complete
-directory=/var/www/app
-autostart=true
-autorestart=true
-user=www-data
-startsecs=10
-redirect_stderr=true
-stdout_logfile=/var/log/app/ledger-ra-prune-complete.log
-
-[program:ra-stale-recovery]
-command=php artisan requested-actions:stale-recovery
-directory=/var/www/app
-autostart=true
-autorestart=true
-user=www-data
-startsecs=10
-redirect_stderr=true
-stdout_logfile=/var/log/app/ledger-ra-stale-recovery.log
+stdout_logfile=/var/log/app/ledger-ra-work.log
 ```
 
 Особенности:
-- **`stopwaitsecs` для `ra-*`** должен быть больше `lock_timeout` retention (5с) + `SHARE UPDATE EXCLUSIVE`, но меньше окна деплоя; при `autorestart` супервизор «дёргает» программу после `sleep`-шага, а `withoutOverlapping` (mutex) не даст двум экземплярам пересечься на одной машине.
+- **`stopwaitsecs` для `ra-work`** должен быть больше `lock_timeout` retention (5с) + `SHARE UPDATE EXCLUSIVE`, но меньше окна деплоя: по SIGTERM демон доигрывает текущий цикл и только потом выходит. `killasgroup`/`stopasgroup` обязательны, если внутри появятся дочерние процессы.
 - **`queue:restart`** после `composer install`/`migrate` + `supervisorctl reread && supervisorctl update`.
 - **`user=www-data`** и `filesystems` — владелец `storage/`; лог-каталог создаётся заранее.
 - **`onOneServer()`** требует общего кэша (redis/database); при нескольких app-хостах каждый держит свой `schedule`/`queue`, а mutex в общем кэше разведёт `withoutOverlapping` на кластере.
-- **Healthcheck**: `supervisorctl status requested-actions:*` + алерты по логам на `HANDLE_STALE_*`.
+- **Healthcheck**: `php artisan requested-actions:health` (читает heartbeat `ra-work`) + `supervisorctl status` + алерты по логам на `HANDLE_STALE_*` и «подряд неудачных циклов».
 - Прод-конфигурация `.env`: `QUEUE_CONNECTION=redis`, `CACHE_STORE=redis`, `APP_ENV=production` (иначе `withoutOverlapping` берёт file-кэш и однохостовый режим).
 
-> В Docker-проде супервизор заменяют отдельными сервисами как в `compose.yaml` (только с `--sleep`-циклом, но лучше — `supervisord` внутри контейнера или Kubernetes CronJob для `retain`/`prune-complete`/`stale-recovery`).
+> В Docker-проде супервизор заменяют сервисом `requested-actions-worker` с `requested-actions:work` (PID 1 = php) и healthcheck'ом `requested-actions:health`; см. «Запуск воркеров» выше. Если хочется оставить отдельные команды, healthcheck всё равно должен проверять, что горячий путь реально крутится, — иначе поломка воркера остаётся невидимой.
 
 
 # 2. Спецификации для агентной разработки
@@ -442,12 +448,15 @@ app/Models/RequestedAction.php                 # тонкая Eloquent-моде�
 app/Models/RequestedActionVote.php             # тонкая Eloquent-модель голоса
 database/migrations/xxxx_create_requested_action_votes_table.php
 app/Notifications/RequestedActions/RequestedActionNotification.php  # базовая мультиканальная
-app/Console/Commands/RequestedActions/
-  RequestedActionsMessagingCommand.php         # requested_actions_messaging_worker
-  HandleApprovedRequestedActionsCommand.php    # handle_approved_requested_actions
-  RequestedActionsRetentionCommand.php         # requested_actions_retention_worker
-  PruneCompleteRequestedActionsCommand.php     # prune_complete_requested_actions
-  StaleRecoveryCommand.php                     # requested-actions:stale-recovery
+app/Console/Commands/
+  RequestedActionsWorkCommand.php              # requested-actions:work (демон + heartbeat)
+  RequestedActionsHealthCommand.php            # requested-actions:health (Docker healthcheck)
+  RequestedActionsMessagingCommand.php         # requested-actions:messaging
+  RequestedActionsHandleApprovedCommand.php    # requested-actions:handle-approved
+  RequestedActionsRetainCommand.php            # requested-actions:retain
+  RequestedActionsPruneCompleteCommand.php     # requested-actions:prune-complete
+  RequestedActionsStaleRecoveryCommand.php     # requested-actions:stale-recovery
+app/Infrastructure/RequestedActions/WorkerHeartbeat.php  # heartbeat для healthcheck
 app/Providers/RequestedActionServiceProvider.php  # биндинги портов + Event::listen
 database/migrations/xxxx_create_requested_actions_table.php  # партиционированная
 database/migrations/xxxx_requested_action_partitions.php
@@ -929,7 +938,7 @@ Event::listen(ActionError::class,    SendErrorNotifications::class);
 4. **Application**: `CreateRequestedActionAction` (через `insertActive()` — см. 2.8.1), `RegisterApprovalAction` (FOR UPDATE + votesRepo + QuorumSnapshot), `HandleApprovedAction`, `EnsureRequestedActionPartitionAction`. Unit/Feature-тесты: `IdempotencyTest`, `QuorumTest`, `VotesRepositoryTest`.
 5. **Первый обработчик** `RequestedActionStudentToTeacher` (form/approval/handle → `UserRelation`, `quorumSize() = 1`, `handle` идемпотентный), `AlreadyVotedException` в маппинге 409.
 6. **События и уведомления**: базовый `RequestedActionNotification`, 4 слушателя `SendApproval/Rejection/Done/ErrorNotifications`, регистрация в `RequestedActionServiceProvider`.
-7. **Воркеры и расписание**: 5 Artisan-команд (`messaging`, `handle-approved`, `retention`, `prune-complete`, `stale-recovery`) + `Schedule::command(...)` в `routes/console.php`.
+7. **Воркеры и расписание**: 7 Artisan-команд (`work`, `health`, `messaging`, `handle-approved`, `retain`, `prune-complete`, `stale-recovery`): `work` — долгоживущий демон, `health` — его Docker healthcheck, остальные — шаги демона и ручной инструмент.
 8. **HTTP**: контроллеры + API Resources, маппинг `ApprovalResult` и доменных исключений.
 9. **Retention + stale**: команды `requested-actions:retention` (hourly, recovery-фаза + DETACH/DROP активных листьев), `requested-actions:prune-complete` (daily, завершённые листья), `requested-actions:stale-recovery` (hourly) + тесты `RetentionTest`/`StaleRecoveryTest` (см. 2.8.2).
 10. **Финальная проверка**: `php artisan migrate`, `./vendor/bin/pest`, `./vendor/bin/pint --test`.
@@ -1028,7 +1037,7 @@ Event::listen(ActionError::class,    SendErrorNotifications::class);
 | 4 | Application-действия: `EnsureRequestedActionPartitionAction`, `CreateRequestedActionAction`, `RegisterApprovalAction`, `HandleApprovedAction`, `SendRequestNotificationsAction`, `GetRequestFormAction`, `GetApprovalFormAction` | **готово** |
 | 5 | MVP-обработчик `RequestedActionStudentToTeacher` + нотификация `RequestedActionNotification` + `TeacherDeletedException`, `UserRelationAlreadyExistsException` | **готово** |
 | 6 | `RequestedActionServiceProvider` (биндинги портов/`ErrorCollector`), листенеры уведомлений `ActionApproved/Rejected/Done/Error`, регистрация в `bootstrap/providers.php` | **готово** (см. 3.7) |
-| 7 | 5 Artisan-команд (messaging, handle-approved, retention, prune-complete, stale-recovery) + расписание в `routes/console.php` | **готово** (см. 3.9) |
+| 7 | 7 Artisan-команд: демон `work`, healthcheck `health`, шаги `messaging`/`handle-approved`/`retain`/`prune-complete`/`stale-recovery` | **готово** (см. 3.9) |
 | 8 | HTTP: контроллер, маршруты (`request-action/*`, `approve-action/*`), маппинг исключений в `bootstrap/app.php` | **готово** (см. 3.10) |
 | 9 | Application-действия retention / prune-complete / stale-recovery (внутри команд этапа 7) | **готово** (см. 3.8) |
 | 10 | Финальный `pint`, обновление этого раздела | **готово** (см. 3.11) |
@@ -1135,7 +1144,7 @@ Event::listen(ActionError::class,    SendErrorNotifications::class);
 
 Дальше: этап 7 (команды + расписание).
 
-## 3.9. Этап 7 — 5 Artisan-команд + расписание — ГОТОВО
+## 3.9. Этап 7 — команды + расписание — ГОТОВО
 
 Созданы в `app/Console/Commands/` (стиль как `learn:make-grades`; зависимости через DI в `handle()`):
 - `RequestedActionsMessagingCommand` — `requested-actions:messaging {--limit=}` → `SendRequestNotificationsAction::execute(limit)`; печатает число обработанных.
@@ -1150,6 +1159,8 @@ Event::listen(ActionError::class,    SendErrorNotifications::class);
 - `requested-actions:retain` — `hourly()` (п.20);
 - `requested-actions:prune-complete` — `dailyAt('02:30')`;
 - `requested-actions:stale-recovery` — `dailyAt('02:00')`.
+
+> Сейчас горячий путь (`messaging`/`handle-approved`) в `routes/console.php` закомментирован: его крутит `requested-actions:work` (см. «Запуск воркеров»). Retention/prune/stale остаются в расписании, поэтому в Docker-проде они выполняются и демоном, и scheduler'ом — действия идемпотентны, но при желании оставьте один источник: либо демон, либо расписание.
 
 Проверки: IDE-диагностика — без ошибок; `php vendor/bin/pint` по командам и `routes/console.php` — 6 файлов, 1 автоисправление (`routes/console.php`: `fully_qualified_strict_types`). `artisan list`/`schedule:list` не запускались (не требуется без указания заказчика).
 

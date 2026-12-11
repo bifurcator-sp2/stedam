@@ -4,11 +4,6 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\WebPush;
 
-use GuzzleHttp\ClientInterface;
-use GuzzleHttp\Exception\GuzzleException;
-use GuzzleHttp\Psr7\Request;
-use Psr\Http\Message\ResponseInterface;
-
 /**
  * Кодировщик полезной нагрузки WebPush: AES-128-GCM (RFC 8188, схема
  * `aes128gcm`) + подпись VAPID (RFC 8292, ES256).
@@ -17,9 +12,9 @@ use Psr\Http\Message\ResponseInterface;
  * не тянет Composer-пакеты. Кодировка строго `aes128gcm`: именно её
  * поддерживают Chrome, Firefox, Edge и Safari (16k+, macOS 13+).
  *
- * ВАЖНО: перед использованием основного канала в проде обязательно прогнать
- * реальную отправку в браузер (тесты проверяют только структуру заголовков —
- * расшифровку делают браузеры). См. docs/browser-push-spec.md.
+ * Тесты расшифровывают payload независимой реализацией RFC 8291/8188 и
+ * проверяют подпись JWS ES256, но перед включением на проде всё равно
+ * стоит прогнать реальную отправку в браузер. См. docs/browser-push-spec.md.
  */
 final readonly class Aes128GcmWebPushEncoder
 {
@@ -46,18 +41,24 @@ final readonly class Aes128GcmWebPushEncoder
         // 1. Эфемерная пара для ECDH (as-public 'ua').
         $asKey = $this->generateEcKey();
 
-        // 2. Общий секрет ECDH(капризный, PRIVATE).
+        // 2. Общий секрет ECDH: as_private × ua_public.
         $shared = $this->deriveSharedSecret($subscription['p256dh'], $asKey['private']);
 
         // 3. Соль (16 байт) + ключи из HKDF.
         $salt = random_bytes(16);
-        $prk = hash_hmac('sha256', $shared, $authSecret, true);
-        $ikm = hash_hmac('sha256', "WebPush: info\0".$uaPublic.$asKey['public'], $prk, true);
 
-        // Псевдо-Random Key с учётом соли (RFC 8188 §2.1, hmac-sha256).
-        $saltPrk = hash_hmac('sha256', $ikm, $salt, true);
-        $cek = substr(hash_hmac('sha256', $saltPrk, "Content-Encoding: aes128gcm\0".pack('n', 0x0001), true), 0, 16);
-        $nonce = substr(hash_hmac('sha256', $saltPrk, "Content-Encoding: nonce\0".pack('n', 0x0001), true), 0, 12);
+        // RFC 8291 §3.4:
+        //   PRK = HKDF-Extract(auth_secret, ecdh_secret)
+        //   IKM = HKDF-Expand(PRK, "WebPush: info\0" || ua_public || as_public, 32)
+        $prk = $this->hkdfExtract($authSecret, $shared);
+        $ikm = $this->hkdfExpand($prk, "WebPush: info\0".$uaPublic.$asKey['public'], 32);
+
+        // RFC 8188 §2.1:
+        //   PRK = HKDF-Extract(salt, IKM)
+        //   CEK/NONCE = HKDF-Expand(PRK, "Content-Encoding: ...\0", N)
+        $saltPrk = $this->hkdfExtract($salt, $ikm);
+        $cek = $this->hkdfExpand($saltPrk, "Content-Encoding: aes128gcm\0", 16);
+        $nonce = $this->hkdfExpand($saltPrk, "Content-Encoding: nonce\0", 12);
 
         // 4. Шифрование AES-128-GCM.
         //    RFC 8188: plaintext = payload || 0x02 (padding delimiter),
@@ -123,14 +124,67 @@ final readonly class Aes128GcmWebPushEncoder
         ], JSON_THROW_ON_ERROR));
 
         $signingInput = $header.'.'.$claims;
-        $signature = '';
-        $signOk = openssl_sign($signingInput, $signature, $this->pemPrivateKey(), OPENSSL_ALGO_SHA256);
+        $derSignature = '';
+        $signOk = openssl_sign($signingInput, $derSignature, $this->pemPrivateKey(), OPENSSL_ALGO_SHA256);
 
         if (! $signOk) {
             throw new \RuntimeException('WebPush: VAPID JWT signing failed');
         }
 
-        return $signingInput.'.'.$this->b64url($signature);
+        // JWS ES256 (RFC 7518 §3.4) требует raw R||S по 32 байта,
+        // а openssl_sign отдаёт DER-подпись SEQUENCE { r, s }.
+        return $signingInput.'.'.$this->b64url($this->ecdsaDerToRaw($derSignature));
+    }
+
+    /**
+     * DER ECDSA-подпись → raw R || S (формат JWS ES256).
+     */
+    private function ecdsaDerToRaw(string $der): string
+    {
+        $offset = 0;
+
+        $readLength = static function () use ($der, &$offset): int {
+            $length = ord($der[$offset++]);
+
+            if (($length & 0x80) === 0) {
+                return $length;
+            }
+
+            $bytes = $length & 0x7F;
+            $length = 0;
+
+            for ($i = 0; $i < $bytes; $i++) {
+                $length = ($length << 8) | ord($der[$offset++]);
+            }
+
+            return $length;
+        };
+
+        if (($der[$offset++] ?? '') !== "\x30") {
+            throw new \RuntimeException('WebPush: malformed ECDSA signature');
+        }
+
+        $readLength(); // длина SEQUENCE для разбора не нужна
+
+        $raw = '';
+
+        for ($i = 0; $i < 2; $i++) {
+            if (($der[$offset++] ?? '') !== "\x02") {
+                throw new \RuntimeException('WebPush: malformed ECDSA signature');
+            }
+
+            $length = $readLength();
+            $integer = ltrim(substr($der, $offset, $length), "\x00");
+            $offset += $length;
+
+            if (strlen($integer) > 32) {
+                throw new \RuntimeException('WebPush: malformed ECDSA signature');
+            }
+
+            $raw .= str_pad($integer, 32, "\x00", STR_PAD_LEFT);
+        }
+
+        return $raw;
     }
 
     private function audience(string $endpoint): string
@@ -163,9 +217,14 @@ final readonly class Aes128GcmWebPushEncoder
 
         $details = openssl_pkey_get_details($key);
 
+        // OpenSSL может вернуть координаты/скаляр без ведущих нулей.
+        // В uncompressed point и SEC1 они обязаны быть ровно по 32 байта,
+        // иначе получится битый ключ (и ECDH упадёт) примерно в 1/128 случаев.
+        $pad32 = static fn (string $value): string => str_pad($value, 32, "\x00", STR_PAD_LEFT);
+
         return [
-            'public' => "\x04".$details['ec']['x'].$details['ec']['y'], // uncompressed point
-            'private' => $details['ec']['d'],
+            'public' => "\x04".$pad32($details['ec']['x']).$pad32($details['ec']['y']),
+            'private' => $pad32($details['ec']['d']),
         ];
     }
 
@@ -202,6 +261,9 @@ final readonly class Aes128GcmWebPushEncoder
      */
     private function pemEcPrivateKey(string $d): string
     {
+        // P-256 скаляр — ровно 32 байта; OpenSSL мог вернуть его короче.
+        $d = str_pad($d, 32, "\x00", STR_PAD_LEFT);
+
         // ASN.1: ECPrivateKey ::= SEQUENCE { version, privateKey OCTET STRING,
         // [0] parameters OBJECT IDENTIFIER prime256v1 }
         $oid = hex2bin('06082a8648ce3d030107'); // OID 1.2.840.10045.3.1.7
@@ -237,6 +299,22 @@ final readonly class Aes128GcmWebPushEncoder
         $bytes = ltrim(pack('N', $length), "\x00");
 
         return chr(0x80 | strlen($bytes)).$bytes;
+    }
+
+    /**
+     * HKDF-Extract (RFC 5869): PRK = HMAC-SHA256(salt, IKM).
+     */
+    private function hkdfExtract(string $salt, string $ikm): string
+    {
+        return hash_hmac('sha256', $ikm, $salt, true);
+    }
+
+    /**
+     * HKDF-Expand для L <= 32: T(1) = HMAC-SHA256(PRK, info || 0x01).
+     */
+    private function hkdfExpand(string $prk, string $info, int $length): string
+    {
+        return substr(hash_hmac('sha256', $info."\x01", $prk, true), 0, $length);
     }
 
     private function b64url(string $data): string

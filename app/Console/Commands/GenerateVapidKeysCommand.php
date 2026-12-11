@@ -18,7 +18,7 @@ use Illuminate\Console\Command;
  */
 final class GenerateVapidKeysCommand extends Command
 {
-    protected $signature = 'webpush:vapid {--subject= : mailto: или https:// в поле sub (по умолчанию APP_URL)}';
+    protected $signature = 'webpush:vapid {--subject= : mailto: или https:// в поле sub (по умолчанию https APP_URL, иначе admin@stedam.ru)}';
 
     protected $description = 'Сгенерировать пару VAPID-ключей для браузерных push-уведомлений';
 
@@ -33,10 +33,24 @@ final class GenerateVapidKeysCommand extends Command
         }
 
         $details = openssl_pkey_get_details($key);
-        $publicPoint = "\x04".$details['ec']['x'].$details['ec']['y'];
-        $private = $details['ec']['d'];
 
-        $subject = (string) ($this->option('subject') ?? config('app.url', 'mailto:admin@example.com'));
+        // OpenSSL может отдать координаты/скаляр без ведущих нулей.
+        // Для uncompressed point и SEC1 нужны ровно 32 байта на компонент.
+        $pad32 = static fn (string $value): string => str_pad($value, 32, "\x00", STR_PAD_LEFT);
+
+        $publicPoint = "\x04".$pad32($details['ec']['x']).$pad32($details['ec']['y']);
+        $private = $pad32($details['ec']['d']);
+
+        // sub обязан быть mailto: или https:-адресом. APP_URL вида
+        // http://*.localhost для этого не годится (Apple APNs отвергает
+        // localhost-домены), поэтому для не-HTTPS окружений берём реальный
+        // домен проекта. На проде APP_URL — https, он и используется.
+        $appUrl = (string) config('app.url', '');
+        $defaultSubject = str_starts_with($appUrl, 'https://')
+            ? $appUrl
+            : 'mailto:admin@stedam.ru';
+
+        $subject = (string) ($this->option('subject') ?: $defaultSubject);
 
         $this->line('PUSH_VAPID_PUBLIC_KEY='.self::b64url($publicPoint));
         $this->line('PUSH_VAPID_PRIVATE_KEY='.self::b64url($private));

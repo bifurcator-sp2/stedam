@@ -53,7 +53,8 @@ final readonly class ListUsersAction
 
     /**
      * Поиск: пустая строка или строка короче 3 символов — «поиска нет».
-     * «12» → поиск только по users.id; «ivan» → вхождения по email/ФИО.
+     * «12» → поиск только по users.id; «ivan» → полное совпадение по email,
+     * вхождения по ФИО.
      *
      * @return array{0: ?string, 1: bool}
      */

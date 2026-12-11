@@ -700,6 +700,29 @@ it('список назначений ищет ученика по id через
     expect(array_column($found->json('data'), 'student_id'))->toBe([$first]);
 });
 
+it('список назначений ищет email только по полному совпадению', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+
+    $exact = apiUserWithRole('student');
+    $exact->update(['email' => 'exact.student@example.com']);
+    $similar = apiUserWithRole('student');
+    $similar->update(['email' => 'exact.student@example.com.school']);
+
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$exact->id, $similar->id]])
+        ->assertCreated();
+
+    // Полный адрес находит только точное совпадение, не похожий адрес.
+    $found = $this->getJson("/api/courses/{$id}/assignments?search=".urlencode('exact.student@example.com'))
+        ->assertOk();
+    expect(array_column($found->json('data'), 'student_id'))->toBe([$exact->id]);
+
+    // Подстрока email больше не матчится.
+    $partial = $this->getJson("/api/courses/{$id}/assignments?search=".urlencode('exact.student@example'))
+        ->assertOk();
+    expect($partial->json('data'))->toBe([]);
+});
+
 it('пустой search ничего не фильтрует, короткий игнорируется', function () {
     Sanctum::actingAs(apiUserWithRole('teacher'));
     $id = $this->postJson('/api/courses', coursePayload())->json('id');
@@ -824,6 +847,102 @@ it('родитель без детей не видит курс', function () {
         ->assertJsonPath('data', [])
         ->assertJsonPath('meta.has_more_pages', false);
     $this->getJson("/api/courses/{$courseId}")->assertForbidden();
+});
+
+// ---------------------------------------------------------------------
+// GET /api/courses/student-courses — «мои курсы» как ученика
+// ---------------------------------------------------------------------
+
+it('student-courses отдаёт назначенные курсы ровно в формате index', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $assigned = $this->postJson('/api/courses', coursePayload(['title' => 'Назначенный']))->json('id');
+    $this->postJson('/api/courses', coursePayload(['title' => 'Не назначен']))->assertCreated();
+
+    Sanctum::actingAs(apiUserWithRole('admin'));
+    $system = $this->postJson('/api/courses', coursePayload(['title' => 'Системный', 'user_id' => null]))
+        ->assertCreated()
+        ->json('id');
+
+    $student = apiUserWithRole('student');
+    $this->postJson("/api/courses/{$assigned}/assignments", ['students' => [$student->id]])->assertCreated();
+    $this->postJson("/api/courses/{$system}/assignments", ['students' => [$student->id]])->assertCreated();
+
+    Sanctum::actingAs($student);
+
+    $studentCourses = $this->getJson('/api/courses/student-courses')->assertOk();
+    $index = $this->getJson('/api/courses')->assertOk();
+
+    // Для ученика index и student-courses — один и тот же контракт.
+    expect($studentCourses->json())->toEqual($index->json())
+        ->and(array_column($studentCourses->json('data'), 'title'))
+        ->toEqualCanonicalizing(['Назначенный', 'Системный'])
+        ->and($studentCourses->json('data.0.themes'))->toBeNull();
+});
+
+it('student-courses показывает назначения даже при более сильной роли', function () {
+    $teacher = apiUserWithRole('teacher');
+    Sanctum::actingAs($teacher);
+    $this->postJson('/api/courses', coursePayload(['title' => 'Свой курс']))->assertCreated();
+
+    $other = apiUserWithRole('teacher');
+    Sanctum::actingAs($other);
+    $assigned = $this->postJson('/api/courses', coursePayload(['title' => 'Назначенный']))->json('id');
+    $this->postJson("/api/courses/{$assigned}/assignments", ['students' => [$teacher->id]])->assertCreated();
+
+    Sanctum::actingAs($teacher);
+
+    // index учителя — его собственные курсы.
+    expect(array_column($this->getJson('/api/courses')->json('data'), 'title'))
+        ->toBe(['Свой курс']);
+
+    // student-courses — только назначения, «своих» курсов там нет.
+    expect(array_column($this->getJson('/api/courses/student-courses')->json('data'), 'title'))
+        ->toBe(['Назначенный']);
+});
+
+it('student-courses ищет и пагинирует как index', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+
+    $python = $this->postJson('/api/courses', coursePayload([
+        'title' => 'Python для начинающих',
+        'description' => 'Базовый курс',
+    ]))->json('id');
+    $algebra = $this->postJson('/api/courses', coursePayload([
+        'title' => 'Алгебра',
+        'description' => 'Курс для 8 класса',
+    ]))->json('id');
+
+    $student = apiUserWithRole('student');
+    $this->postJson("/api/courses/{$python}/assignments", ['students' => [$student->id]])->assertCreated();
+    $this->postJson("/api/courses/{$algebra}/assignments", ['students' => [$student->id]])->assertCreated();
+
+    Sanctum::actingAs($student);
+
+    // Поиск — подстрока без учёта регистра по title и description.
+    $byTitle = $this->getJson('/api/courses/student-courses?search=python')->assertOk();
+    expect(array_column($byTitle->json('data'), 'title'))->toBe(['Python для начинающих']);
+
+    // Тот же поиск в index даёт тот же результат.
+    expect($this->getJson('/api/courses?search=python')->json('data'))
+        ->toEqual($byTitle->json('data'));
+
+    // Пагинация — simple, как у index: без total, с has_more_pages.
+    $page = $this->getJson('/api/courses/student-courses?per_page=1&page=1')->assertOk();
+    expect($page->json('data'))->toHaveCount(1)
+        ->and($page->json('meta.current_page'))->toBe(1)
+        ->and($page->json('meta.per_page'))->toBe(1)
+        ->and($page->json('meta.has_more_pages'))->toBeTrue()
+        ->and(array_keys($page->json('meta')))
+        ->toBe(['current_page', 'per_page', 'has_more_pages', 'from', 'to']);
+
+    // Валидация — та же, что у index.
+    $this->getJson('/api/courses/student-courses?per_page=101')
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['per_page']);
+});
+
+it('гость не имеет доступа к student-courses', function () {
+    $this->getJson('/api/courses/student-courses')->assertUnauthorized();
 });
 
 // ---------------------------------------------------------------------

@@ -7,3 +7,5 @@ routes.php
 routes.scanned.php
 schedule-*
 services.json
+requested-actions-worker.heartbeat
+requested-actions-worker.heartbeat.tmp

@@ -520,7 +520,7 @@ GET /api/courses/{course_id}/assignments?search=&page=&per_page=
 
 | Параметр | Тип | Описание |
 |----------|-----|----------|
-| `search` | string, optional | пусто или < 3 символов — без поиска; число → по id ученика; строка ≥ 3 символов → вхождения по email/ФИО |
+| `search` | string, optional | пусто или < 3 символов — без поиска; число → по id ученика; строка ≥ 3 символов → полное совпадение по email, вхождения по ФИО |
 | `page` | int | страница, 1-based |
 | `per_page` | int | размер, 1..100 (по умолчанию 20) |
 
@@ -567,6 +567,19 @@ POST /api/courses/{course_id}/assignments
 
 Ответ `201`: `CourseAssignment[]` в порядке `students`.
 
+После коммита каждому ученику уходит database-уведомление
+`CourseAssignmentNotification`:
+```json
+{
+  "title": "Вы записаны на курс",
+  "text": "Преподаватель $user записал Вас на курс $course.",
+  "user":   { "id": 7, "name": "Иванов Иван" },
+  "course": { "id": 3, "title": "Основы Python" }
+}
+```
+`$user` и `$course` в `text` — токены для фронта; их расшифровки
+(`user: {id, name}`, `course: {id, title}`) позволяют нарисовать ссылки.
+
 Ошибки:
 - `422` — пустой `students` или неверный элемент;
 - `404 course_not_found` — курса нет;
@@ -584,6 +597,11 @@ DELETE /api/courses/{course_id}/assignments/{student_id}
 
 Слушатель удаляет **не начатые** прохождения (для начатых и завершённых
 не трогает ничего — правила `LearnRepository::deleteUnstarted`).
+
+Ученику уходит `CourseAssignmentNotification`:
+`text: "Преподаватель $user снял Вас с курса $course."`; расшифровки
+`user`/`course` — те же, что при назначении. При удалении курса целиком
+таких уведомлений нет (массовое снятие не является действием «снять ученика»).
 
 Ответ `204`: пустое тело.
 

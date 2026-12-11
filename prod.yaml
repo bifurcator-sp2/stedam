@@ -108,29 +108,22 @@ services:
         condition: service_healthy
 
   # --------------------------------------------------------------------------
-  # RequestedActions: периодические команды без --sleep, поэтому крутим их
-  # в shell-цикле (локальный аналог supervisor + cron).
+  # RequestedActions: долгоживущий воркер. PID 1 — php, а не sh: цикл и
+  # graceful shutdown живут внутри `requested-actions:work`, healthcheck
+  # читает heartbeat через `requested-actions:health`. Периодичность задаётся
+  # опциями команды (--sleep/--maintenance-interval/--max-time).
   # --------------------------------------------------------------------------
   requested-actions-worker:
     <<: *app
     init: true
     stop_grace_period: 60s
-    command:
-      - /bin/sh
-      - -c
-      - |
-        while true; do
-          sleep 5
-          php /var/www/html/artisan requested-actions:handle-approved
-          php /var/www/html/artisan requested-actions:messaging
-        done &
-        while true; do
-          sleep 60
-          php /var/www/html/artisan requested-actions:retain
-          php /var/www/html/artisan requested-actions:prune-complete
-          php /var/www/html/artisan requested-actions:stale-recovery
-        done &
-        wait
+    command: ["php", "artisan", "requested-actions:work"]
+    healthcheck:
+      test: ["CMD", "php", "artisan", "requested-actions:health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
     depends_on:
       pgsql:
         condition: service_healthy

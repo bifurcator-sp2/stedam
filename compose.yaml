@@ -143,19 +143,19 @@ services:
             pgsql:
                 condition: service_healthy
         restart: 'no'
-    # RequestedActions: воркеры механизма заявок (docs/RequestedActions/
-    # requested-actions.md, раздел 2.12). Команды периодические: каждая сама
-    # забирает батч и завершается, и --sleep-опции у них нет — поэтому крутим
-    # каждую в shell-цикле, как локальный аналог «супервизор + расписание».
-    # В проде то же самое делает supervisor (см. раздел 1 спеки).
+    # RequestedActions: долгоживущий воркер механизма заявок (docs/RequestedActions/
+    # requested-actions.md, раздел 2.12). PID 1 — php, а не sh: цикл живёт
+    # внутри команды, поэтому ошибка шага видна процессу, graceful shutdown
+    # работает по SIGTERM, а healthcheck опирается на heartbeat (см.
+    # `requested-actions:health`). Периодичность — внутри команды:
+    # `--sleep` для messaging/handle-approved, `--maintenance-interval` для
+    # retention/prune/stale, `--max-time` для планового перезапуска.
     requested-actions-worker:
         image: 'sail-8.5/app'
-        entrypoint: [ '/bin/sh', '-c' ]
-        command:
-            - >
-              while true; do sleep 5; php /var/www/html/artisan requested-actions:handle-approved >/proc/1/fd/1 2>&1; php /var/www/html/artisan requested-actions:messaging >/proc/1/fd/1 2>&1; done &
-              while true; do sleep 60; php /var/www/html/artisan requested-actions:retain >/proc/1/fd/1 2>&1; php /var/www/html/artisan requested-actions:prune-complete >/proc/1/fd/1 2>&1; php /var/www/html/artisan requested-actions:stale-recovery >/proc/1/fd/1 2>&1; done &
-              wait
+        entrypoint: [ ]
+        command: [ 'php', '/var/www/html/artisan', 'requested-actions:work' ]
+        init: true
+        stop_grace_period: 60s
         user: '${WWWUSER:-1337}:${WWWGROUP:-1337}'
         environment:
             LARAVEL_SAIL: 1
@@ -168,6 +168,12 @@ services:
                 condition: service_healthy
             pgsql:
                 condition: service_healthy
+        healthcheck:
+            test: [ 'CMD', 'php', '/var/www/html/artisan', 'requested-actions:health' ]
+            interval: 15s
+            timeout: 10s
+            retries: 3
+            start_period: 40s
         restart: unless-stopped
     redis:
         image: 'redis:alpine'

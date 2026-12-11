@@ -93,6 +93,34 @@ it('searches within the related users only', function () {
         ->assertJsonCount(0, 'data');
 });
 
+it('matches email only by full value, not by substring', function () {
+    $viewer = communityUserWithRole('methodologist');
+
+    $exact = communityUserWithRole('teacher');
+    $exact->update(['email' => 'exact.teacher@example.com']);
+
+    $similar = communityUserWithRole('teacher');
+    $similar->update(['email' => 'exact.teacher@example.com.school']);
+
+    // Полный email находит только точное совпадение.
+    $found = $this->actingAs($viewer)
+        ->getJson('/api/users?search='.urlencode('exact.teacher@example.com'))
+        ->assertOk();
+    expect(array_column($found->json('data'), 'id'))->toBe([$exact->id]);
+
+    // Регистр не важен, совпадение остаётся полным.
+    $upper = $this->actingAs($viewer)
+        ->getJson('/api/users?search='.urlencode('EXACT.TEACHER@EXAMPLE.COM'))
+        ->assertOk();
+    expect(array_column($upper->json('data'), 'id'))->toBe([$exact->id]);
+
+    // Подстрока email больше не матчится.
+    $partial = $this->actingAs($viewer)
+        ->getJson('/api/users?search='.urlencode('exact.teacher@example'))
+        ->assertOk();
+    expect(array_column($partial->json('data'), 'id'))->toBe([]);
+});
+
 it('returns an empty list for unknown relation keys', function () {
     $teacher = communityUserWithRole('teacher');
     $student = communityUserWithRole('student');
@@ -295,6 +323,37 @@ it('excludes users already assigned to the course when assign_for_course_id is s
         ->getJson('/api/users?relation=studentsOfTeacher&assign_for_course_id=0')
         ->assertOk()
         ->assertJsonCount(2, 'data');
+});
+
+it('does not hide admins when roles are filtered explicitly', function () {
+    $viewer = communityUserWithRole('methodologist');
+
+    // Аккаунт с админской и учительской ролью — именно такие прятались
+    // при поиске ?roles[]=teacher.
+    $adminTeacher = communityUserWithRole('admin');
+    Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']);
+    $adminTeacher->assignRole('teacher');
+
+    $teacher = communityUserWithRole('teacher');
+    $adminOnly = communityUserWithRole('admin');
+
+    // Без явного roles[] администраторы по-прежнему скрыты.
+    $all = array_column(
+        $this->actingAs($viewer)->getJson('/api/users')->assertOk()->json('data'),
+        'id',
+    );
+    expect($all)->not->toContain($adminTeacher->id)
+        ->and($all)->not->toContain($adminOnly->id)
+        ->and($all)->toContain($teacher->id);
+
+    // Явный фильтр по ролям отменяет исключение админов.
+    $teachers = array_column(
+        $this->actingAs($viewer)->getJson('/api/users?roles[]=teacher')->assertOk()->json('data'),
+        'id',
+    );
+    expect($teachers)->toContain($adminTeacher->id)
+        ->and($teachers)->toContain($teacher->id)
+        ->and($teachers)->not->toContain($adminOnly->id);
 });
 
 it('requires authentication', function () {

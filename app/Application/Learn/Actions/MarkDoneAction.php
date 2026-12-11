@@ -13,7 +13,9 @@ use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\StatusLoggerInterface;
 use App\Application\Shared\Clock;
 use App\Domain\Learn\Entities\Learn;
+use App\Domain\Learn\Events\LearnDone;
 use App\Domain\Learn\Exceptions\LearnNotFound;
+use Illuminate\Support\Facades\Event;
 
 /**
  * Ученик отправляет своё прохождение на проверку (in_progress → done).
@@ -77,6 +79,15 @@ final readonly class MarkDoneAction
         $this->learns->ensureGradeRow($learn->id());
 
         $this->drainLearnEvents($learn);
+
+        // Служебный push учителю (автору урока, если он учитель ученика).
+        // Отдельно от LearnStatusChanged: тому нужен аудит/курсы, а push
+        // привязан именно к действию «ученик отправил на проверку».
+        Event::dispatch(new LearnDone(
+            learnId: $learn->id(),
+            lessonId: $learn->lessonId(),
+            studentId: $learn->userId(),
+        ));
 
         return $learn;
     }

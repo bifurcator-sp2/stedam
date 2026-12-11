@@ -171,6 +171,23 @@ final class Course
         return $this->title;
     }
 
+    /**
+     * Расшифровка токена `$course` для фронта: {id, title}.
+     *
+     * В текстах уведомлений курс вставляется плейсхолдером `$course`, а не
+     * названием: фронт сам рисует ссылку на курс по id. Пара к `User::token()`
+     * (`$user` → {id, name}) и к `CourseAssignment`-полям API.
+     *
+     * @return array{id: int|null, title: string}
+     */
+    public function token(): array
+    {
+        return [
+            'id' => $this->id?->value,
+            'title' => $this->title->value,
+        ];
+    }
+
     public function description(): CourseDescription
     {
         return $this->description;

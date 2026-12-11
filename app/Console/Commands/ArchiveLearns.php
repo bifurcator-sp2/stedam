@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Application\Learn\Actions\ArchiveOldLearnsAction;
 use App\Application\Learn\DTOs\ArchiveCriteria;
 use App\Domain\Learn\Enums\LearnStatus;
+use App\Infrastructure\Health\HealthHeartbeatWriter;
 use Illuminate\Console\Command;
 
 /**
@@ -25,10 +26,12 @@ class ArchiveLearns extends Command
 
     protected $description = 'Отправляет устаревшие прохождения в архив (по критериям из config/learn.php)';
 
-    public function handle(ArchiveOldLearnsAction $action): int
+    public function handle(ArchiveOldLearnsAction $action, HealthHeartbeatWriter $heartbeat): int
     {
-        if (!config('learn.archive.enabled', true)) {
+        if (! config('learn.archive.enabled', true)) {
             $this->warn('Архивация отключена (learn.archive.enabled = false).');
+            $heartbeat->write('cron.learn_archive', 'ok', ['disabled' => true]);
+
             return self::SUCCESS;
         }
 
@@ -48,6 +51,7 @@ class ArchiveLearns extends Command
             $status = LearnStatus::tryFrom((string) $raw);
             if ($status === null) {
                 $this->error("Неизвестный статус: {$raw}");
+
                 return self::FAILURE;
             }
             $statuses[] = $status;
@@ -57,6 +61,8 @@ class ArchiveLearns extends Command
 
         if ($criteria->isEmpty()) {
             $this->warn('Нет критериев архивации (пустой набор статусов).');
+            $heartbeat->write('cron.learn_archive', 'ok', ['criteria' => 'empty']);
+
             return self::SUCCESS;
         }
 
@@ -80,6 +86,11 @@ class ArchiveLearns extends Command
             $dryRun ? 'Кандидатов в архив:' : 'Отправлено в архив:',
             $result->total(),
         ));
+
+        $heartbeat->write('cron.learn_archive', 'ok', [
+            'dry_run' => $dryRun,
+            'archived' => $result->total(),
+        ]);
 
         return self::SUCCESS;
     }

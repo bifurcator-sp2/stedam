@@ -8,6 +8,7 @@ use App\Application\Course\Context\CourseViewerContext;
 use App\Application\Course\Exceptions\CourseAccessDenied;
 use App\Application\Course\Exceptions\CourseNotFound;
 use App\Application\Course\Ports\CourseAssignmentRepositoryInterface;
+use App\Application\Course\Ports\CourseEnrollmentNotifierInterface;
 use App\Application\Course\Ports\CourseRepositoryInterface;
 use App\Application\Shared\TransactionManagerInterface;
 use App\Domain\Course\Entities\CourseAssignment;
@@ -28,6 +29,8 @@ use Throwable;
  *  2. Курс существует.
  *  3. Для каждого ученика: дубль пары (course, student) → CourseAlreadyAssigned.
  *  4. Сохранить все назначения.
+ *  5. Уведомить каждого ученика («Преподаватель $user записал Вас на курс
+ *     $course»); после коммита, через CourseEnrollmentNotifierInterface.
  *
  * Дубликат в списке обрабатывается как повторный вызов: пару (курс, ученик)
  * можно назначить один раз — повтор упирается в CourseAlreadyAssigned и
@@ -44,6 +47,7 @@ final readonly class AssignCourseAction
         private CourseRepositoryInterface $courses,
         private CourseAssignmentRepositoryInterface $assignments,
         private TransactionManagerInterface $transaction,
+        private CourseEnrollmentNotifierInterface $notifications,
     ) {}
 
     /**
@@ -77,7 +81,7 @@ final readonly class AssignCourseAction
 
                 // Курс должен существовать: иначе получим назначения на
                 // несуществующем курсе.
-                $this->courses->findById($courseId)
+                $course = $this->courses->findById($courseId)
                     ?? throw CourseNotFound::withId($courseId->value);
 
                 $created = [];
@@ -94,6 +98,18 @@ final readonly class AssignCourseAction
                             assignedBy: $viewerId,
                             now: $now ?? new DateTimeImmutable(),
                         ),
+                    );
+                }
+
+                // Уведомления ставим после успешного сохранения всех
+                // назначений: при конфликте/исключении транзакция откатится,
+                // а ShouldQueueAfterCommit не выпустит сообщения наружу.
+                // Явный токен $course фронт получит в payload (course: id+title).
+                foreach ($created as $assignment) {
+                    $this->notifications->assigned(
+                        $course,
+                        $assignment->studentId(),
+                        $viewerId,
                     );
                 }
 

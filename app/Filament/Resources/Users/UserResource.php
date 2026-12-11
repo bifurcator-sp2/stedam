@@ -14,6 +14,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use Filament\Tables\Columns\TextColumn;
+use Illuminate\Database\Eloquent\Builder;
 
 class UserResource extends Resource
 {
@@ -47,7 +48,10 @@ public static function table(Table $table): Table
                 ->sortable(),
 
             TextColumn::make('email')
-                ->searchable()
+                // Email — только полное совпадение (без учёта регистра),
+                // чтобы подстрока не находила похожие адреса.
+                ->searchable(query: fn (Builder $query, string $search): Builder => $query
+                    ->whereRaw('lower(users.email) = ?', [mb_strtolower($search)]))
                 ->sortable(),
             TextColumn::make('roles.name')
                 ->label('Роли')

@@ -23,6 +23,7 @@ function makeDeleteAction(CourseScene $scene): DeleteCourseAction
             $scene->assignments,
             $scene->transaction,
             $scene->events,
+            $scene->notifications,
         ),
         $scene->transaction,
     );

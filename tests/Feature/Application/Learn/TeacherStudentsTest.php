@@ -138,6 +138,26 @@ it('filters by search', function () {
         ->and($result->items[0]->id)->toBe($s1->id);
 });
 
+it('matches email only by full value', function () {
+    $teacher = userWithRole2('teacher');
+
+    $exact = userWithRole2('student');
+    $exact->update(['email' => 'exact.student@example.com']);
+    $similar = userWithRole2('student');
+    $similar->update(['email' => 'exact.student@example.com.school']);
+
+    relate2($teacher, $exact, RelationType::Teacher);
+    relate2($teacher, $similar, RelationType::Teacher);
+
+    // Полный адрес находит только точное совпадение.
+    $found = listStudents($teacher, 'exact.student@example.com');
+    expect($found->total)->toBe(1)
+        ->and($found->items[0]->id)->toBe($exact->id);
+
+    // Подстрока email больше не матчится.
+    expect(listStudents($teacher, 'exact.student@example')->items)->toBe([]);
+});
+
 it('denies non-teacher', function () {
     $student = userWithRole2('student');
 

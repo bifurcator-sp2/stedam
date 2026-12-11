@@ -49,7 +49,9 @@ interface RelationsQueryInterface
      * одновременно; фильтр по связям и роли можно комбинировать
      * («мои ученики, имеющие роль parent»).
      *
-     * Администраторы в выдачу не попадают (как и в общем списке /users).
+     * Администраторы в общую выдачу не попадают, но явный filter->roleNames
+     * отменяет это исключение: roles[]=teacher находит и аккаунт с
+     * ролями admin+teacher (см. paginateCounterparts).
      *
      * @param list<string> $viewerRoles роли текущего пользователя (Spatie)
      * @return PaginatedResult<UserSummary>

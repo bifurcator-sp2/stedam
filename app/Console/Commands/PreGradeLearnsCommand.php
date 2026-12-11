@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Enums\LearnGradeStatus;
 use App\Infrastructure\Grade\MLpregrader;
+use App\Infrastructure\Health\HealthHeartbeatWriter;
 use App\Models\LearnGrade;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -41,23 +42,36 @@ class PreGradeLearnsCommand extends Command
 
     private int $leaseSeconds;
 
-    public function handle(MLpregrader $pregrader): int
+    public function handle(MLpregrader $pregrader, HealthHeartbeatWriter $heartbeat): int
     {
-        $sleep  = max(1, (int) $this->option('sleep'));
+        $sleep = max(1, (int) $this->option('sleep'));
 
         $this->leaseSeconds = max(30, (int) $this->option('lease'));
-        $this->workerId     = Str::uuid()->toString();
+        $this->workerId = Str::uuid()->toString();
+        $consecutiveFailures = 0;
 
         $this->recoverExpiredLeases();
+
+        $heartbeat->write('pre-grader', 'starting', ['worker' => $this->workerId]);
 
         $this->info("Pre-grader started (worker {$this->workerId}).");
 
         while (true) {
+            $heartbeat->write('pre-grader', 'running', [
+                'worker' => $this->workerId,
+                'consecutive_failures' => $consecutiveFailures,
+            ]);
+
             $grade = $this->claimNext();
 
             if ($grade === null) {
+                $heartbeat->write('pre-grader', 'idle', [
+                    'worker' => $this->workerId,
+                    'consecutive_failures' => $consecutiveFailures,
+                ]);
                 sleep($sleep);
                 $this->recoverExpiredLeases();
+
                 continue;
             }
 
@@ -66,8 +80,15 @@ class PreGradeLearnsCommand extends Command
             try {
                 $pregrader->pregrade($grade, $this->workerId, $this->leaseSeconds);
 
+                $consecutiveFailures = 0;
                 $this->info("LearnGrade #{$grade->id} → pre_graded");
             } catch (Throwable $e) {
+                $consecutiveFailures++;
+                $heartbeat->write('pre-grader', 'running', [
+                    'worker' => $this->workerId,
+                    'consecutive_failures' => $consecutiveFailures,
+                    'last_error' => $e->getMessage(),
+                ]);
                 $this->error("LearnGrade #{$grade->id} → failed: {$e->getMessage()}");
             }
 
@@ -89,8 +110,8 @@ class PreGradeLearnsCommand extends Command
                     ->orWhere('pre_grade_lease_until', '<', now());
             })
             ->update([
-                'status'                => LearnGradeStatus::Pending->value,
-                'pre_grade_worker'      => null,
+                'status' => LearnGradeStatus::Pending->value,
+                'pre_grade_worker' => null,
                 'pre_grade_lease_until' => null,
             ]);
 
@@ -119,8 +140,8 @@ class PreGradeLearnsCommand extends Command
                 return null;
             }
 
-            $grade->status                = LearnGradeStatus::PreGrading->value;
-            $grade->pre_grade_worker      = $this->workerId;
+            $grade->status = LearnGradeStatus::PreGrading->value;
+            $grade->pre_grade_worker = $this->workerId;
             $grade->pre_grade_lease_until = now()->addSeconds($this->leaseSeconds);
             $grade->save();
 

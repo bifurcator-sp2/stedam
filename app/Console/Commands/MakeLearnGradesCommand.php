@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Domain\Learn\Enums\LearnStatus;
+use App\Infrastructure\Health\HealthHeartbeatWriter;
 use App\Models\Learn;
 use App\Models\LearnGrade;
 use Illuminate\Console\Command;
@@ -25,7 +26,7 @@ class MakeLearnGradesCommand extends Command
 
     protected $description = 'Создаёт learn_grades для прохождений в статусе done, у которых их ещё нет';
 
-    public function handle(): int
+    public function handle(HealthHeartbeatWriter $heartbeat): int
     {
         $chunkSize = max(1, (int) $this->option('chunk'));
         $dryRun = (bool) $this->option('dry-run');
@@ -43,11 +44,15 @@ class MakeLearnGradesCommand extends Command
 
         if ($dryRun) {
             $this->info("Кандидатов на создание оценок: {$total}");
+            $heartbeat->write('cron.learn_make_grades', 'ok', ['dry_run' => true, 'candidates' => $total]);
+
             return self::SUCCESS;
         }
 
         if ($total === 0) {
             $this->info('Нет прохождений без оценки.');
+            $heartbeat->write('cron.learn_make_grades', 'ok', ['created' => 0]);
+
             return self::SUCCESS;
         }
 
@@ -64,7 +69,7 @@ class MakeLearnGradesCommand extends Command
             $now = now();
 
             $rows = $learns->map(static fn (Learn $learn): array => [
-                'learn_id'   => $learn->id,
+                'learn_id' => $learn->id,
                 'created_at' => $now,
                 'updated_at' => $now,
             ])->all();
@@ -80,6 +85,8 @@ class MakeLearnGradesCommand extends Command
         $this->newLine(2);
 
         $this->info("Создано оценок: {$created}");
+
+        $heartbeat->write('cron.learn_make_grades', 'ok', ['created' => $created]);
 
         return self::SUCCESS;
     }

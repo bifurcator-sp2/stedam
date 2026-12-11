@@ -5,6 +5,8 @@ return [
     // Key is the enum case name (shortName) returned by the API.
     'types' => [
         'RequestedAction' => 'Action confirmation request',
+        'CourseAssignment' => 'Course enrollment',
+        'studentDoneLearn' => 'Student completed the lesson',
     ],
 
     // data.type inside a notification (App\Enums\ActionNotificationType).

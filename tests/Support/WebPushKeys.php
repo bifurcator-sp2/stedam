@@ -6,7 +6,6 @@
  * Нужны только тестам: чтобы расшифровать/проверить то, что сгенерировал
  * Aes128GcmWebPushEncoder, тем же алгоритмом, что делает браузер.
  */
-
 if (! function_exists('webPushTestEcKeyPair')) {
     /**
      * @return array{public_raw: string, private_raw: string}
@@ -16,9 +15,13 @@ if (! function_exists('webPushTestEcKeyPair')) {
         $key = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
         $d = openssl_pkey_get_details($key);
 
+        // OpenSSL может вернуть компоненты без ведущих нулей — добиваем до 32,
+        // иначе тест изредка падает на битом uncompressed point.
+        $pad32 = static fn (string $value): string => str_pad($value, 32, "\x00", STR_PAD_LEFT);
+
         return [
-            'public_raw' => "\x04".$d['ec']['x'].$d['ec']['y'],
-            'private_raw' => $d['ec']['d'],
+            'public_raw' => "\x04".$pad32($d['ec']['x']).$pad32($d['ec']['y']),
+            'private_raw' => $pad32($d['ec']['d']),
         ];
     }
 }
@@ -78,5 +81,33 @@ if (! function_exists('webPushTestPublicPem')) {
         $der = "\x30".webPushTestDerLength(strlen($body)).$body;
 
         return "-----BEGIN PUBLIC KEY-----\n".chunk_split(base64_encode($der), 64, "\n")."-----END PUBLIC KEY-----\n";
+    }
+}
+
+if (! function_exists('webPushTestRawSignatureToDer')) {
+    /**
+     * Raw R||S (JWS ES256) → DER ECDSA-подпись для openssl_verify().
+     * Используется только тестом: проверяем, что JWT реально подписан
+     * в формате, который понимают push-сервисы, а не DER.
+     */
+    function webPushTestRawSignatureToDer(string $raw): string
+    {
+        if (strlen($raw) !== 64) {
+            throw new InvalidArgumentException('ES256 signature must be 64 bytes');
+        }
+
+        $derInt = static function (string $value): string {
+            $value = ltrim($value, "\x00");
+
+            if ($value === '' || (ord($value[0]) & 0x80) !== 0) {
+                $value = "\x00".$value;
+            }
+
+            return "\x02".webPushTestDerLength(strlen($value)).$value;
+        };
+
+        $body = $derInt(substr($raw, 0, 32)).$derInt(substr($raw, 32, 32));
+
+        return "\x30".webPushTestDerLength(strlen($body)).$body;
     }
 }

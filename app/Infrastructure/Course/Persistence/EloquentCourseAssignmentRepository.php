@@ -88,9 +88,11 @@ final readonly class EloquentCourseAssignmentRepository implements CourseAssignm
 
         $query = AssignmentModel::query()->where('course_id', $courseId->value);
 
-        // Поиск — ровно как в GET /users (Community): по id либо по
-        // email/ФИО ученика. Назначение строкой привязано к users.id, поэтому
-        // фильтр по ученику — это EXISTS-подзапрос по users (+ join user_data).
+        // Поиск — ровно как в GET /users (Community): по id, полному email
+        // или вхождениям в ФИО ученика. Email сравнивается на равенство,
+        // подстрока в нём намеренно не матчится. Назначение строкой привязано
+        // к users.id, поэтому фильтр по ученику — это EXISTS-подзапрос по
+        // users (+ join user_data).
         $this->applySearch($query, $search, $searchById);
 
         // Ученик виден, только если его назначение ещё есть (внутренний JOIN
@@ -131,12 +133,13 @@ final readonly class EloquentCourseAssignmentRepository implements CourseAssignm
             return;
         }
 
-        $like = self::escapeLike(mb_strtolower($search));
+        $email = mb_strtolower($search);
+        $like = self::escapeLike($email);
 
         $query->whereIn('student_id', User::query()
             ->select('users.id')
-            ->where(function ($q) use ($like): void {
-                $q->whereRaw('lower(users.email) like ?', ["%{$like}%"])
+            ->where(function ($q) use ($email, $like): void {
+                $q->whereRaw('lower(users.email) = ?', [$email])
                     ->orWhereHas('userData', function ($data) use ($like): void {
                         $data->whereRaw('lower(user_data.first_name) like ?', ["%{$like}%"])
                             ->orWhereRaw('lower(user_data.last_name) like ?', ["%{$like}%"])

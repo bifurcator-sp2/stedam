@@ -19,6 +19,7 @@ function makeUnassignAction(CourseScene $scene): UnassignCourseAction
         $scene->assignments,
         $scene->transaction,
         $scene->events,
+        $scene->notifications,
     );
 }
 
@@ -54,7 +55,12 @@ it('снимает назначение и публикует событие', f
     );
 
     expect($scene->assignments->count())->toBe(0)
-        ->and($scene->events->countOf(CourseAssignmentRemoved::class))->toBe(1);
+        ->and($scene->events->countOf(CourseAssignmentRemoved::class))->toBe(1)
+        // Ученик уведомлён о снятии; преподаватель — автор действия.
+        ->and($scene->notifications->removed)->toHaveCount(1)
+        ->and($scene->notifications->removed[0]['studentId']->value)->toBe(5)
+        ->and($scene->notifications->removed[0]['teacherId']->value)->toBe(1)
+        ->and($scene->notifications->assigned)->toBe([]);
 });
 
 it('публикует событие с правильными идентификаторами', function () {

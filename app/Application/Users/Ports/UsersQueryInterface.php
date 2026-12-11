@@ -11,9 +11,10 @@ use App\Models\User;
 /**
  * Read-side контекста Users: списки пользователей с поиском и фильтром по ролям.
  *
- * Реализация прячет физику чтения: PostgreSQL LIKE с подстрокой (вхождения
- * от 3 символов), поиск по users.id / email / user_data.first_name|last_name|
- * middle_name, обязательное одновременное наличие набора ролей (spatie).
+ * Реализация прячет физику чтения: поиск по users.id; по email — полное
+ * совпадение; по user_data.first_name|last_name|middle_name — PostgreSQL LIKE
+ * с подстрокой (вхождения от 3 символов); обязательное одновременное наличие
+ * набора ролей (spatie).
  */
 interface UsersQueryInterface
 {

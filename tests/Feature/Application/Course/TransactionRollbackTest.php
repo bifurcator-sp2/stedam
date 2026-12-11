@@ -60,6 +60,7 @@ it('при падении транзакции курс не удаляется'
             $scene->assignments,
             $scene->transaction,
             $scene->events,
+            $scene->notifications,
         ),
         $scene->transaction,
     );
@@ -87,6 +88,7 @@ it('при падении транзакции назначение не сни�
         $scene->assignments,
         $scene->transaction,
         $scene->events,
+        $scene->notifications,
     );
 
     expect(
@@ -113,6 +115,7 @@ it('событие не публикуется, если транзакция о
         $scene->assignments,
         $scene->transaction,
         $scene->events,
+        $scene->notifications,
     );
 
     try {

@@ -19,6 +19,20 @@ use App\Domain\RequestedActions\Handlers\RequestedActionStudentToTeacher;
  *   retry_exhausted_days — T2: handle() запускался и падал.
  *
  * workers — размеры батчей воркеров.
+ *
+ * worker — долгоживущий `requested-actions:work` и его healthcheck:
+ *   sleep_seconds                  — пауза между горячими циклами (messaging +
+ *                                    handle-approved), сек;
+ *   maintenance_interval_seconds   — как часто гонять retention/prune/stale, сек;
+ *   max_time_seconds               — время жизни процесса до планового
+ *                                    перезапуска (0 — не перезапускать), сек;
+ *   max_consecutive_failures       — сколько неудачных циклов подряд терпеть
+ *                                    до выхода с кодом 1 (перезапуск Docker'ом);
+ *   heartbeat_path                 — файл состояния; null → storage/framework;
+ *   health_max_age_seconds         — допустимый возраст heartbeat для
+ *                                    `requested-actions:health`;
+ *   health_max_consecutive_failures — порог ошибок, при котором healthcheck
+ *                                    считает воркер нездоровым.
  */
 
 return [
@@ -39,5 +53,15 @@ return [
 
     'workers' => [
         'batch_size' => (int) env('REQUESTED_ACTIONS_BATCH_SIZE', 100),
+    ],
+
+    'worker' => [
+        'sleep_seconds' => (int) env('REQUESTED_ACTIONS_WORKER_SLEEP', 5),
+        'maintenance_interval_seconds' => (int) env('REQUESTED_ACTIONS_WORKER_MAINTENANCE_INTERVAL', 60),
+        'max_time_seconds' => (int) env('REQUESTED_ACTIONS_WORKER_MAX_TIME', 3600),
+        'max_consecutive_failures' => (int) env('REQUESTED_ACTIONS_WORKER_MAX_FAILURES', 12),
+        'heartbeat_path' => env('REQUESTED_ACTIONS_WORKER_HEARTBEAT_PATH'),
+        'health_max_age_seconds' => (int) env('REQUESTED_ACTIONS_WORKER_HEALTH_MAX_AGE', 30),
+        'health_max_consecutive_failures' => (int) env('REQUESTED_ACTIONS_WORKER_HEALTH_MAX_FAILURES', 3),
     ],
 ];

@@ -13,8 +13,9 @@ use Illuminate\Database\Eloquent\Builder;
 /**
  * Чтение списка пользователей на PostgreSQL.
  *
- * Поиск по ФИО/email — LIKE с подстрокой (`%search%`), а не полнотекстом
+ * Поиск по ФИО — LIKE с подстрокой (`%search%`), а не полнотекстом
  * и не поиском по словам: нужны вхождения строки начиная от 3 символов.
+ * Email ищется только полным совпадением (без учёта регистра).
  *
  * Роли (spatie/permission): пользователь должен обладать ВСЕМИ ролями из
  * фильтра — по одной проверке EXISTS на каждое имя.
@@ -62,13 +63,15 @@ final class EloquentUsersQuery implements UsersQueryInterface
                 // Ввод разобран как число: ищем исключительно по users.id.
                 $query->where('users.id', (int) $search);
             } else {
-                $like = self::escapeLike(mb_strtolower($search));
+                $email = mb_strtolower($search);
+                $like = self::escapeLike($email);
 
                 // lower(col) LIKE — выражение совпадает с GIN(gin_trgm_ops)-
                 // индексами (lower) из миграции add_trigram_indexes_for_user_search,
-                // регистронезависимость + использование индекса.
-                $query->where(function (Builder $q) use ($like) {
-                    $q->whereRaw('lower(users.email) like ?', ["%{$like}%"])
+                // регистронезависимость + использование индекса. Email — только
+                // полное совпадение: подстрока в адресе намеренно не матчится.
+                $query->where(function (Builder $q) use ($email, $like) {
+                    $q->whereRaw('lower(users.email) = ?', [$email])
                         ->orWhereHas('userData', function (Builder $data) use ($like) {
                             $data->whereRaw('lower(user_data.first_name) like ?', ["%{$like}%"])
                                 ->orWhereRaw('lower(user_data.last_name) like ?', ["%{$like}%"])

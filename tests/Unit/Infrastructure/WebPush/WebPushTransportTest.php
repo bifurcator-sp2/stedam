@@ -48,10 +48,11 @@ it('aes128gcm: тело расшифровывается на стороне п�
         webPushTestPrivatePem($ua['private_raw']),
     );
     $prk = hash_hmac('sha256', $shared, $authSecret, true);
-    $ikm = hash_hmac('sha256', "WebPush: info\0".$ua['public_raw'].$asPublic, $prk, true);
+    $authInfo = "WebPush: info\0".$ua['public_raw'].$asPublic;
+    $ikm = hash_hmac('sha256', $authInfo."\x01", $prk, true);
     $saltPrk = hash_hmac('sha256', $ikm, $salt, true);
-    $cek = substr(hash_hmac('sha256', $saltPrk, "Content-Encoding: aes128gcm\0".pack('n', 1), true), 0, 16);
-    $nonce = substr(hash_hmac('sha256', $saltPrk, "Content-Encoding: nonce\0".pack('n', 1), true), 0, 12);
+    $cek = substr(hash_hmac('sha256', "Content-Encoding: aes128gcm\0"."\x01", $saltPrk, true), 0, 16);
+    $nonce = substr(hash_hmac('sha256', "Content-Encoding: nonce\0"."\x01", $saltPrk, true), 0, 12);
 
     $tag = substr($cipher, -16);
     $plain = openssl_decrypt(substr($cipher, 0, -16), 'aes-128-gcm', $cek, OPENSSL_RAW_DATA, $nonce, $tag);
@@ -77,17 +78,23 @@ it('aes128gcm: VAPID JWT подписан и содержит aud/exp/sub', func
 
     preg_match('/vapid t=([^,]+), k=(.+)$/', $out['headers']['Authorization'], $m);
     [$header, $claims, $signature] = explode('.', $m[1]);
+    $rawSignature = webPushTestB64UrlDecode($signature);
 
+    // JWS ES256 — это raw R||S (64 байта), а не DER от openssl_sign().
+    // FCM/Mozilla отклоняют DER-подпись как invalid JWT.
     $verified = openssl_verify(
         $header.'.'.$claims,
-        webPushTestB64UrlDecode($signature),
+        webPushTestRawSignatureToDer($rawSignature),
         webPushTestPublicPem(webPushTestB64UrlDecode($m[2])),
         OPENSSL_ALGO_SHA256,
     );
 
     $claimsData = json_decode(webPushTestB64UrlDecode($claims), true);
+    $headerData = json_decode(webPushTestB64UrlDecode($header), true);
 
-    expect($verified)->toBe(1)
+    expect(strlen($rawSignature))->toBe(64)
+        ->and($verified)->toBe(1)
+        ->and($headerData['alg'])->toBe('ES256')
         ->and($claimsData['aud'])->toBe('https://fcm.googleapis.com')
         ->and($claimsData['sub'])->toBe('mailto:t@example.com')
         ->and($claimsData['exp'])->toBeGreaterThan(time());

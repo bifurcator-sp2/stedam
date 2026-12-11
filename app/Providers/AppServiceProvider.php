@@ -3,6 +3,8 @@
 
 namespace App\Providers;
 
+use App\Domain\Learn\Events\LearnDone;
+use App\Listeners\Learn\SendStudentDoneLearnNotification;
 use App\Support\Testing\EnsureTestingDatabase;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -227,6 +229,11 @@ class AppServiceProvider extends ServiceProvider
         ResetPassword::createUrlUsing(function (object $notifiable, string $token) {
             return config('app.frontend_url')."/password-reset/$token?email={$notifiable->getEmailForPasswordReset()}";
         });
+
+        // Уведомление учителю в database, когда ученик отправил прохождение
+        // на проверку. Браузерный push к нему добавляет WebPushServiceProvider
+        // (слушатель NotificationSent).
+        Event::listen(LearnDone::class, SendStudentDoneLearnNotification::class);
 
         RateLimiter::for('files-upload', function (Request $request) {
             return Limit::perMinute(30)

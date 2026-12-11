@@ -182,7 +182,8 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
      *
      *   1. search — целое число и есть совпадения по id learns / lessons /
      *      learns.user_id → расширенный числовой фильтр;
-     *   2. иначе — по ФИО/email владельца (user_data + users.name);
+     *   2. иначе — по ФИО владельца (подстрока) или его email (полное
+     *      совпадение): user_data + users.name + users.email;
      *   3. иначе — по title/description урока (по словам, все слова обязательны).
      *
      * Пустой результат на шаге 1 не оставляет список пустым: переходим
@@ -228,19 +229,21 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
     }
 
     /**
-     * Id пользователей, у которых имя/фамилия/отчество/email/name
-     * содержат поисковый термин.
+     * Id пользователей, у которых имя/фамилия/отчество/name содержат
+     * поисковый термин, либо email совпадает с термином ПОЛНОСТЬЮ
+     * (без учёта регистра).
      *
      * @return list<int>
      */
     private function userIdsMatchingTerm(string $term): array
     {
         $like = '%'.$term.'%';
+        $email = mb_strtolower($term);
 
         return User::query()
             ->where(fn (Builder $q) => $q
                 ->where('name', 'ILIKE', $like)
-                ->orWhere('email', 'ILIKE', $like)
+                ->orWhereRaw('lower(users.email) = ?', [$email])
                 ->orWhereHas('userData', fn (Builder $d) => $d
                     ->where('first_name', 'ILIKE', $like)
                     ->orWhere('last_name', 'ILIKE', $like)

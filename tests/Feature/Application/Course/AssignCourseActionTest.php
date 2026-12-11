@@ -17,6 +17,7 @@ function makeAssignAction(CourseScene $scene): AssignCourseAction
         $scene->courses,
         $scene->assignments,
         $scene->transaction,
+        $scene->notifications,
     );
 }
 
@@ -35,7 +36,12 @@ it('создаёт назначение для одного ученика', fun
         ->and($assignments[0]->id())->not->toBeNull()
         ->and($assignments[0]->studentId()->value)->toBe(5)
         ->and($assignments[0]->courseId()->value)->toBe($course->id()->value)
-        ->and($assignments[0]->assignedBy()->value)->toBe(1);
+        ->and($assignments[0]->assignedBy()->value)->toBe(1)
+        // Ученик уведомлён о записи; преподаватель — автор действия.
+        ->and($scene->notifications->assigned)->toHaveCount(1)
+        ->and($scene->notifications->assigned[0]['studentId']->value)->toBe(5)
+        ->and($scene->notifications->assigned[0]['teacherId']->value)->toBe(1)
+        ->and($scene->notifications->removed)->toBe([]);
 });
 
 it('создаёт назначение для группы и возвращает их в порядке students', function () {

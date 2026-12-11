@@ -17,7 +17,11 @@ use App\Models\Learn as LearnModel;
  */
 final class EloquentLearnCommentWriter implements LearnCommentWriterInterface
 {
-    public function replaceGraderComment(LearnId $learnId, array $comment): void
+    /**
+     * @return bool true — штрихи реально изменились и были записаны;
+     *              false — на входе те же данные, запись не потребовалась.
+     */
+    public function replaceGraderComment(LearnId $learnId, array $comment): bool
     {
         $model = LearnModel::query()->find($learnId->value);
 
@@ -26,7 +30,63 @@ final class EloquentLearnCommentWriter implements LearnCommentWriterInterface
         }
 
         // Комментарий — необязательный: пустой массив пишем как NULL.
-        $model->grader_comment = $comment === [] ? null : $comment;
+        $next = $comment === [] ? null : $comment;
+
+        if ($this->sameComment($model->grader_comment, $next)) {
+            return false;
+        }
+
+        $model->grader_comment = $next;
         $model->save();
+
+        return true;
+    }
+
+    /**
+     * Семантическое сравнение JSONB-значений.
+     *
+     * PostgreSQL jsonb не сохраняет порядок ключей объектов (и вообще
+     * нормализует их), поэтому наивное сравнение массивов PHP (===)
+     * давало бы ложные «изменения» на каждом повторном сохранении.
+     * Сравниваем канонический JSON: ключи объектов отсортированы
+     * рекурсивно, порядок элементов списков сохранён.
+     */
+    private function sameComment(mixed $current, ?array $next): bool
+    {
+        $left = is_array($current) ? $current : [];
+        $right = $next ?? [];
+
+        return $this->canonicalJson($left) === $this->canonicalJson($right);
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     */
+    private function canonicalJson(array $value): string
+    {
+        return json_encode(
+            $this->sortObjectKeys($value),
+            JSON_THROW_ON_ERROR,
+        );
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     * @return array<array-key, mixed>
+     */
+    private function sortObjectKeys(array $value): array
+    {
+        foreach ($value as $key => $item) {
+            if (is_array($item)) {
+                $value[$key] = $this->sortObjectKeys($item);
+            }
+        }
+
+        // array_is_list: у списков порядок значим, ключи трогать нельзя.
+        if (! array_is_list($value)) {
+            ksort($value);
+        }
+
+        return $value;
     }
 }

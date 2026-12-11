@@ -5,6 +5,8 @@ return [
     // Ключ — имя кейса enum (shortName), которое отдаётся в API.
     'types' => [
         'RequestedAction' => 'Запрос на подтверждение действия',
+        'CourseAssignment' => 'Запись на курс',
+        'studentDoneLearn' => 'Ученик завершил урок',
     ],
 
     // data.type внутри уведомления (App\Enums\ActionNotificationType).
