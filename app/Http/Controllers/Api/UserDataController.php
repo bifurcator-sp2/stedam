@@ -176,7 +176,13 @@ class UserDataController extends Controller
             'settings.ink.minPressureWidth' => ['nullable', 'numeric', 'min:0.1', 'max:1'],
             'settings.ink.maxPressureWidth' => ['nullable', 'numeric', 'min:1', 'max:3'],
             'settings.ink.smoothingEnabled' => ['nullable', 'boolean'],
-            // стабилизатор: целое 0..100 (слайдер шагает по 5)
+            // сглаживание 0..100 (эталон pen.js: smoothing); numeric — допускаем дробные
+            'settings.ink.smoothing' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            // эталонная прибавка радиуса при полном давлении, px (pen.js: pscale)
+            'settings.ink.pscale' => ['nullable', 'numeric', 'min:0', 'max:3'],
+            // только перо: ладонь и мышь не пишут (settings.js: penOnly)
+            'settings.ink.penOnly' => ['nullable', 'boolean'],
+            // стабилизатор: целое 0..100 (слайдер шагает по 5); легаси-имя сглаживания
             'settings.ink.stabilizer' => ['nullable', 'integer', 'min:0', 'max:100'],
         ]);
 

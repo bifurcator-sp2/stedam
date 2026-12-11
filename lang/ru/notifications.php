@@ -7,6 +7,7 @@ return [
         'RequestedAction' => 'Запрос на подтверждение действия',
         'CourseAssignment' => 'Запись на курс',
         'studentDoneLearn' => 'Ученик завершил урок',
+        'studentGradedLearn' => 'Вы получили отметку',
     ],
 
     // data.type внутри уведомления (App\Enums\ActionNotificationType).

@@ -6,6 +6,7 @@ namespace App\Enums;
 
 use App\Notifications\Courses\CourseAssignmentNotification;
 use App\Notifications\Learn\StudentDoneLearnNotification;
+use App\Notifications\Learn\StudentGradedLearnNotification;
 use App\Notifications\RequestedActions\RequestedActionNotification;
 
 /**
@@ -44,6 +45,7 @@ enum NotificationType: string
     case RequestedAction = RequestedActionNotification::class;
     case CourseAssignment = CourseAssignmentNotification::class;
     case StudentDoneLearn = StudentDoneLearnNotification::class;
+    case StudentGradedLearn = StudentGradedLearnNotification::class;
 
     /**
      * Короткое имя класса уведомления (basename FQCN).
@@ -58,6 +60,7 @@ enum NotificationType: string
             // Для этого уведомления наружу отдаём ровно `studentDoneLearn`
             // (так его ждёт SPA/шаблон), а не длинное имя класса.
             self::StudentDoneLearn => 'studentDoneLearn',
+            self::StudentGradedLearn => 'studentGradedLearn',
             default => $this->name,
         };
     }

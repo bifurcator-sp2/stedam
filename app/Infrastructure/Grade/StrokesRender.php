@@ -29,7 +29,8 @@ class StrokesRender
     private const DEFAULT_SIZE  = 2.0;
 
     /**
-     * Штрихи whiteboard рисуются толщиной 2 CSS-px внутри холста 854x130,
+     * Штрихи whiteboard живут внутри холста 854x130 и рисуются тонко
+     * (толщина — size CSS-px, у нового пера ещё и переменная по давлению),
      * то есть занимают около 1/400 кадра. При рендере 1:1 нейросеть теряет
      * детали (числитель/знаменатель дроби сливаются), поэтому PNG обрезается
      * по чернилам, масштабируется и кладётся на белый холст с полями.
@@ -45,6 +46,24 @@ class StrokesRender
     private const OUTPUT_MARGIN     = 24;
     private const MAX_OUTPUT        = 2400;
     private const MIN_STROKE_SIZE   = 0.5;
+
+    /**
+     * Кривая давления нового пера (Whiteboard.vue / UserDataForm.vue):
+     * R = Rbase + pressure·pscale, то есть толщина зависит от нажатия.
+     * В JSON штриха сохраняются только size и pressure точек, поэтому при
+     * отсутствии явных параметров берём дефолты формы профиля:
+     * minPressureWidth = 0.5, maxPressureWidth = 2 (Rbase = R·lo,
+     * pscale = R·(hi − lo)). Явные поля штриха (radiusBase/pscale/
+     * minPressureWidth/maxPressureWidth) поддерживаются на будущее.
+     */
+    private const DEFAULT_PRESSURE       = 0.5;
+    private const MIN_PRESSURE_WIDTH     = 0.5;
+    private const MAX_PRESSURE_WIDTH     = 2.0;
+    private const MAX_PSCALE             = 3.0;
+    private const MIN_RADIUS             = 0.25;
+    private const MIN_SAMPLE_STEP        = 0.5;
+    private const MAX_SAMPLE_STEP        = 1.5;
+    private const MAX_SAMPLES_PER_STROKE = 1200;
 
     /**
      * ОТЛАДОЧНЫЙ метод: рендерит PNG и сохраняет в локальный temp, чтобы
@@ -199,7 +218,8 @@ class StrokesRender
     /**
      * Границы видимых чернил в координатах SVG.
      *
-     * Учитывает толщину каждого штриха (size/2) и CROP_PADDING.
+     * Учитывает максимальный радиус пятна и CROP_PADDING. Давление раздувает
+     * перо сильнее, чем size/2, поэтому берём реальный максимум по точкам.
      * Если штрихов нет или все они ластики — возвращает null.
      *
      * @param array<int, array<string, mixed>> $strokes
@@ -226,7 +246,7 @@ class StrokesRender
                 continue;
             }
 
-            $half = $this->strokeSize($stroke) / 2.0;
+            $half = $this->strokeMaxRadius($stroke);
 
             foreach ($points as $point) {
                 $x = (float) $point['x'];
@@ -389,19 +409,26 @@ class StrokesRender
             return null;
         }
 
-        $size  = $this->strokeSize($stroke);
         $color = $this->normalizeColor($stroke['color'] ?? null);
 
         if (count($points) === 1) {
+            $radius = $this->strokeRadius($stroke, $points[0], $this->strokeUsesPressure($stroke));
+
             return '<circle cx="' . $this->f((float) $points[0]['x'])
                 . '" cy="' . $this->f((float) $points[0]['y'])
-                . '" r="' . $this->f($size / 2)
+                . '" r="' . $this->f($radius)
                 . '" fill="' . $color . '" stroke="none"/>';
         }
 
-        return '<path d="' . $this->buildPath($points)
-            . '" stroke="' . $color
-            . '" stroke-width="' . $this->f($size) . '"/>';
+        // Переменная толщина по давлению: рисуем не обводкой постоянной
+        // ширины, а залитым контуром (см. buildCapsulePath()).
+        $samples = $this->sampleStroke($points, $stroke);
+        if (count($samples) < 2) {
+            return null;
+        }
+
+        return '<path d="' . $this->buildCapsulePath($samples)
+            . '" fill="' . $color . '" stroke="none"/>';
     }
 
     /**
@@ -432,7 +459,7 @@ class StrokesRender
             . ' preserveAspectRatio="none" version="1.1">'
             . '<rect x="' . $vbX . '" y="' . $vbY . '" width="' . $vbW . '" height="' . $vbH
             . '" fill="' . self::BACKGROUND . '"/>'
-            . '<g fill="none" stroke-linecap="round" stroke-linejoin="round">';
+            . '<g fill="none" stroke-linecap="round" stroke-linejoin="round" shape-rendering="geometricPrecision">';
     }
 
     /**
@@ -462,6 +489,314 @@ class StrokesRender
         }
 
         return $d . ' L ' . $this->f($x($points[$n - 1])) . ' ' . $this->f($y($points[$n - 1]));
+    }
+
+    /**
+     * Радиус пятна в точке штриха — повторяет рендер Whiteboard.vue.
+     *
+     * Новое перо пишет не линией постоянной толщины, а пятнами с радиусом
+     * R = Rbase + pressure·pscale: чем сильнее нажатие, тем толще линия.
+     * В JSON сохраняются только size и pressure, поэтому кривая собирается из
+     * дефолтов формы профиля (minPressureWidth / maxPressureWidth), если штрих
+     * не несёт собственных параметров пера.
+     *
+     * @param array<string, mixed> $stroke
+     * @param array<string, mixed> $point
+     */
+    private function strokeRadius(array $stroke, array $point, bool $usePressure): float
+    {
+        $base = $this->strokeSize($stroke) / 2.0;
+        if (! $usePressure) {
+            return max(self::MIN_RADIUS, $base);
+        }
+
+        $pressure = is_numeric($point['pressure'] ?? null)
+            ? $this->clamp((float) $point['pressure'], 0.0, 1.0)
+            : self::DEFAULT_PRESSURE;
+
+        $pscale = $this->strokePscale($stroke);
+        if ($pscale !== null) {
+            // pscale уже в px: эталонный режим pen.js (Rbase = size/2).
+            $radiusBase = is_numeric($stroke['radiusBase'] ?? null)
+                ? max(0.0, (float) $stroke['radiusBase'])
+                : $base;
+
+            return max(self::MIN_RADIUS, $radiusBase + $pressure * $pscale);
+        }
+
+        [$lo, $hi] = $this->pressureWidthRange($stroke);
+
+        return max(self::MIN_RADIUS, $base * ($lo + $pressure * ($hi - $lo)));
+    }
+
+    /**
+     * Максимальный радиус, который штрих даёт на всём протяжении.
+     * Нужен для границ обрезки: давление раздувает пятно сильнее, чем size/2.
+     *
+     * @param array<string, mixed> $stroke
+     */
+    private function strokeMaxRadius(array $stroke): float
+    {
+        $usePressure = $this->strokeUsesPressure($stroke);
+        $max = 0.0;
+
+        foreach ($this->validPoints($stroke) as $point) {
+            $max = max($max, $this->strokeRadius($stroke, $point, $usePressure));
+        }
+
+        return $max > 0.0 ? $max : max(self::MIN_RADIUS, $this->strokeSize($stroke) / 2.0);
+    }
+
+    /**
+     * Учитывать ли давление у штриха.
+     *
+     * Явные pressureEnabled/usePressure (если появятся в JSON) в приоритете.
+     * Иначе — как в прежней версии Whiteboard: давление значимо, только когда
+     * оно реально меняется. У мыши/touch и в старых документах все точки 0.5,
+     * такому штриху рисуем ровную линию толщиной size.
+     *
+     * @param array<string, mixed> $stroke
+     */
+    private function strokeUsesPressure(array $stroke): bool
+    {
+        foreach (['pressureEnabled', 'usePressure'] as $key) {
+            if (array_key_exists($key, $stroke)) {
+                return (bool) $stroke[$key];
+            }
+        }
+
+        foreach ($this->validPoints($stroke) as $point) {
+            if (is_numeric($point['pressure'] ?? null)
+                && abs((float) $point['pressure'] - self::DEFAULT_PRESSURE) > 1e-9) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Явный pscale из штриха (px). null — считать из min/max множителей.
+     *
+     * @param array<string, mixed> $stroke
+     */
+    private function strokePscale(array $stroke): ?float
+    {
+        if (! is_numeric($stroke['pscale'] ?? null)) {
+            return null;
+        }
+
+        return $this->clamp((float) $stroke['pscale'], 0.0, self::MAX_PSCALE);
+    }
+
+    /**
+     * Диапазон множителей толщины: при нулевом и максимальном давлении.
+     *
+     * @param array<string, mixed> $stroke
+     * @return array{0: float, 1: float}
+     */
+    private function pressureWidthRange(array $stroke): array
+    {
+        $lo = is_numeric($stroke['minPressureWidth'] ?? null)
+            ? $this->clamp((float) $stroke['minPressureWidth'], 0.0, 1.0)
+            : self::MIN_PRESSURE_WIDTH;
+        $hi = is_numeric($stroke['maxPressureWidth'] ?? null)
+            ? $this->clamp((float) $stroke['maxPressureWidth'], 1.0, 3.0)
+            : self::MAX_PRESSURE_WIDTH;
+
+        return [$lo, $hi];
+    }
+
+    /**
+     * Разворачивает штрих в плотную последовательность точек с радиусом.
+     *
+     * Точки от руки приходят с шагом в несколько пикселей. Чтобы линия была
+     * плавной, а не ломаной из отрезков, центр интерполируется
+     * центростремительным Catmull-Rom (alpha = 0.5): он проходит через
+     * исходные точки и не даёт петель на резких поворотах. Радиус
+     * интерполируется вместе с координатами.
+     *
+     * @param array<int, array<string, mixed>> $points
+     * @param array<string, mixed> $stroke
+     * @return array<int, array{x: float, y: float, r: float}>
+     */
+    private function sampleStroke(array $points, array $stroke): array
+    {
+        $count = count($points);
+        if ($count === 0) {
+            return [];
+        }
+
+        $usePressure = $this->strokeUsesPressure($stroke);
+        $nodes = [];
+        $radii = [];
+        foreach ($points as $point) {
+            $radius = $this->strokeRadius($stroke, $point, $usePressure);
+            $radii[] = $radius;
+            $nodes[] = [(float) $point['x'], (float) $point['y'], $radius];
+        }
+
+        if ($count === 1) {
+            return [['x' => $nodes[0][0], 'y' => $nodes[0][1], 'r' => $radii[0]]];
+        }
+
+        $totalLength = 0.0;
+        for ($i = 1; $i < $count; $i++) {
+            $totalLength += hypot($nodes[$i][0] - $nodes[$i - 1][0], $nodes[$i][1] - $nodes[$i - 1][1]);
+        }
+
+        // Шаг адаптивный: тонкое перо требует более частых сэмплов, длинные
+        // штрихи ограничиваем, чтобы SVG не разросся.
+        $step = $this->clamp(min($radii) * 0.75, self::MIN_SAMPLE_STEP, self::MAX_SAMPLE_STEP);
+        if ($totalLength > 0.0 && $totalLength / $step > self::MAX_SAMPLES_PER_STROKE) {
+            $step = $totalLength / self::MAX_SAMPLES_PER_STROKE;
+        }
+
+        $samples = [];
+
+        for ($i = 0; $i < $count - 1; $i++) {
+            $p0 = $nodes[max(0, $i - 1)];
+            $p1 = $nodes[$i];
+            $p2 = $nodes[$i + 1];
+            $p3 = $nodes[min($count - 1, $i + 2)];
+
+            $segmentLength = hypot($p2[0] - $p1[0], $p2[1] - $p1[1]);
+            $steps = max(1, (int) ceil($segmentLength / $step));
+
+            // Конец последнего сегмента добавляем отдельно, иначе точка
+            // стыка сегментов попадёт в выборку дважды.
+            $lastIndex = $i === $count - 2 ? $steps : $steps - 1;
+            for ($k = 0; $k <= $lastIndex; $k++) {
+                $samples[] = $this->catmullRomSample($p0, $p1, $p2, $p3, $k / $steps);
+            }
+        }
+
+        return $samples;
+    }
+
+    /**
+     * Центростремительный Catmull-Rom (схема Barry–Goldman) на отрезке p1→p2.
+     *
+     * @param array{0: float, 1: float, 2: float} $p0
+     * @param array{0: float, 1: float, 2: float} $p1
+     * @param array{0: float, 1: float, 2: float} $p2
+     * @param array{0: float, 1: float, 2: float} $p3
+     * @return array{x: float, y: float, r: float}
+     */
+    private function catmullRomSample(array $p0, array $p1, array $p2, array $p3, float $u): array
+    {
+        $alpha = 0.5;
+        $eps = 1e-6;
+
+        $t0 = 0.0;
+        $t1 = $t0 + max($eps, hypot($p1[0] - $p0[0], $p1[1] - $p0[1]) ** $alpha);
+        $t2 = $t1 + max($eps, hypot($p2[0] - $p1[0], $p2[1] - $p1[1]) ** $alpha);
+        $t3 = $t2 + max($eps, hypot($p3[0] - $p2[0], $p3[1] - $p2[1]) ** $alpha);
+
+        $t = $t1 + ($t2 - $t1) * $u;
+
+        $a1 = $this->lerpNode($p0, $p1, ($t1 - $t) / ($t1 - $t0));
+        $a2 = $this->lerpNode($p1, $p2, ($t - $t1) / ($t2 - $t1));
+        $a3 = $this->lerpNode($p2, $p3, ($t - $t2) / ($t3 - $t2));
+        $b1 = $this->lerpNode($a1, $a2, ($t2 - $t) / ($t2 - $t0));
+        $b2 = $this->lerpNode($a2, $a3, ($t3 - $t) / ($t3 - $t1));
+        $node = $this->lerpNode($b1, $b2, ($t2 - $t) / ($t2 - $t1));
+
+        return [
+            'x' => $node[0],
+            'y' => $node[1],
+            'r' => max(self::MIN_RADIUS, $node[2]),
+        ];
+    }
+
+    /**
+     * Линейная интерполяция узла [x, y, radius].
+     *
+     * @param array{0: float, 1: float, 2: float} $a
+     * @param array{0: float, 1: float, 2: float} $b
+     * @return array{0: float, 1: float, 2: float}
+     */
+    private function lerpNode(array $a, array $b, float $t): array
+    {
+        return [
+            $a[0] + ($b[0] - $a[0]) * $t,
+            $a[1] + ($b[1] - $a[1]) * $t,
+            $a[2] + ($b[2] - $a[2]) * $t,
+        ];
+    }
+
+    /**
+     * Залитый путь переменной толщины: по капсуле на каждый отрезок между
+     * соседними сэмплами — как перекрывающиеся штампы в Whiteboard.vue.
+     *
+     * Капсула — контур «стадион» с радиусами r_a и r_b, все капсулы обходятся
+     * в одном направлении. При заливке nonzero перекрытия складываются,
+     * поэтому стыки и острые повороты не дают дырок, в отличие от одного
+     * самопересекающегося контура. Края сглаживает растеризатор
+     * (shape-rendering="geometricPrecision" в svgHeader()).
+     *
+     * @param array<int, array{x: float, y: float, r: float}> $samples
+     */
+    private function buildCapsulePath(array $samples): string
+    {
+        $count = count($samples);
+        $d = '';
+
+        for ($i = 0; $i < $count - 1; $i++) {
+            $a = $samples[$i];
+            $b = $samples[$i + 1];
+            $dx = $b['x'] - $a['x'];
+            $dy = $b['y'] - $a['y'];
+            $length = hypot($dx, $dy);
+
+            if ($length < 1e-9) {
+                $d .= $this->circleSubpath($a['x'], $a['y'], $a['r']);
+                continue;
+            }
+
+            $nx = -$dy / $length;
+            $ny = $dx / $length;
+
+            $ax1 = $a['x'] + $nx * $a['r'];
+            $ay1 = $a['y'] + $ny * $a['r'];
+            $ax2 = $a['x'] - $nx * $a['r'];
+            $ay2 = $a['y'] - $ny * $a['r'];
+            $bx1 = $b['x'] + $nx * $b['r'];
+            $by1 = $b['y'] + $ny * $b['r'];
+            $bx2 = $b['x'] - $nx * $b['r'];
+            $by2 = $b['y'] - $ny * $b['r'];
+
+            // Левая сторона → закругление в b → правая сторона → закругление
+            // в a. sweep-flag 0 — дуга идёт через направление движения.
+            $d .= 'M ' . $this->f($ax1) . ' ' . $this->f($ay1)
+                . ' L ' . $this->f($bx1) . ' ' . $this->f($by1)
+                . ' A ' . $this->f($b['r']) . ' ' . $this->f($b['r'])
+                . ' 0 0 0 ' . $this->f($bx2) . ' ' . $this->f($by2)
+                . ' L ' . $this->f($ax2) . ' ' . $this->f($ay2)
+                . ' A ' . $this->f($a['r']) . ' ' . $this->f($a['r'])
+                . ' 0 0 0 ' . $this->f($ax1) . ' ' . $this->f($ay1)
+                . ' Z ';
+        }
+
+        return trim($d);
+    }
+
+    /**
+     * Круг как подпуть с направлением обхода, совпадающим с капсулами.
+     */
+    private function circleSubpath(float $x, float $y, float $radius): string
+    {
+        return 'M ' . $this->f($x - $radius) . ' ' . $this->f($y)
+            . ' A ' . $this->f($radius) . ' ' . $this->f($radius) . ' 0 0 0 '
+            . $this->f($x + $radius) . ' ' . $this->f($y)
+            . ' A ' . $this->f($radius) . ' ' . $this->f($radius) . ' 0 0 0 '
+            . $this->f($x - $radius) . ' ' . $this->f($y)
+            . ' Z ';
+    }
+
+    private function clamp(float $value, float $min, float $max): float
+    {
+        return min($max, max($min, $value));
     }
 
     private function normalizeColor(mixed $color): string

@@ -13,9 +13,11 @@ use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\StatusLoggerInterface;
 use App\Application\Shared\Clock;
 use App\Domain\Learn\Entities\Learn;
+use App\Domain\Learn\Events\LearnGraded;
 use App\Domain\Learn\Exceptions\LearnNotFound;
 use App\Enums\LearnGradeStatus;
 use App\Models\LearnGrade;
+use Illuminate\Support\Facades\Event;
 
 /**
  * Учитель оценивает прохождение своего ученика (done → graded).
@@ -91,6 +93,15 @@ final readonly class GradeLearnAction
         if ($data->comment !== []) {
             $this->comments->replaceGraderComment($learn->id(), $data->comment);
         }
+
+        // Уведомление ученику об отметке (DB + автоматический push).
+        Event::dispatch(new LearnGraded(
+            learnId: $learn->id(),
+            lessonId: $learn->lessonId(),
+            studentId: $learn->userId(),
+            teacherId: $data->viewerId,
+            grade: $data->grade,
+        ));
 
         return $learn;
     }

@@ -4,7 +4,9 @@
 namespace App\Providers;
 
 use App\Domain\Learn\Events\LearnDone;
+use App\Domain\Learn\Events\LearnGraded;
 use App\Listeners\Learn\SendStudentDoneLearnNotification;
+use App\Listeners\Learn\SendStudentGradedLearnNotification;
 use App\Support\Testing\EnsureTestingDatabase;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -234,6 +236,9 @@ class AppServiceProvider extends ServiceProvider
         // на проверку. Браузерный push к нему добавляет WebPushServiceProvider
         // (слушатель NotificationSent).
         Event::listen(LearnDone::class, SendStudentDoneLearnNotification::class);
+
+        // Уведомление ученику об итоговой отметке (database + авто-push).
+        Event::listen(LearnGraded::class, SendStudentGradedLearnNotification::class);
 
         RateLimiter::for('files-upload', function (Request $request) {
             return Limit::perMinute(30)

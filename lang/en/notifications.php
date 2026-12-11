@@ -7,6 +7,7 @@ return [
         'RequestedAction' => 'Action confirmation request',
         'CourseAssignment' => 'Course enrollment',
         'studentDoneLearn' => 'Student completed the lesson',
+        'studentGradedLearn' => 'You received a grade',
     ],
 
     // data.type inside a notification (App\Enums\ActionNotificationType).

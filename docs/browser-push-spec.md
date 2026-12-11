@@ -21,6 +21,9 @@
    `learnDone` дополнительно создаёт database-уведомление
    `studentDoneLearn` (§2.9), на которое штатно уходит push
    `NewNotifications`.
+4. **DB-уведомление `studentGradedLearn`** — ученику, когда преподаватель
+   выставил итоговую оценку (`POST /learns/{learn}/grade`); на него также
+   автоматически уходит push `NewNotifications` (см. §2.10).
 
 ---
 
@@ -230,6 +233,10 @@ push-сервис → SW → SPA учителя:
   критерий «автор урока + действующая связь teacher → student», отсутствие
   push без связи и без подписок; DB-уведомление `studentDoneLearn`
   (тип, токены `$user`/`$lesson`, `learn_id`) и автоматический push по нему.
+- `tests/Feature/Notifications/StudentGradedLearnNotificationTest.php` —
+  DB-уведомление `studentGradedLearn` ученику при выставлении оценки:
+  токены `$learn`/`$user`, оценка в шкале 0–5 и raw 0–1, авто-push
+  `NewNotifications`, уведомление создаётся и без push-подписок.
 
 Запуск (внутри Sail):
 
@@ -486,6 +493,66 @@ Payload (`data` уведомления):
 | `app/Models/Lesson.php` | `Lesson::token()` → `{id, title}` |
 | `lang/ru/notifications.php`, `lang/en/notifications.php` | подпись типа |
 | `tests/Feature/Notifications/WebPushLearnStudentActivityTest.php` | тесты уведомления и авто-push |
+
+### 2.10 DB-уведомление `studentGradedLearn` при выставлении оценки
+
+Действие `POST /api/learns/{learn}/grade` (преподаватель оценивает прохождение)
+создаёт ученику database-уведомление. Его подхватывает стандартный
+`NotificationSent`-слушатель и автоматически отправляет push
+`NewNotifications`.
+
+#### Получатель
+
+Ученик-владелец прохождения (`learns.user_id`). Уведомление создаётся после
+успешной записи оценки в `learn_grades`; права преподавателя уже проверил
+`GradeLearnAction`.
+
+#### Тип и данные
+
+DB-колонка `notifications.type` хранит FQCN
+`App\Notifications\Learn\StudentGradedLearnNotification`. API нормализует его
+в короткое имя **`studentGradedLearn`** (`App\Enums\NotificationType`).
+
+Payload (`data` уведомления):
+
+```json
+{
+  "title": "Вы получили отметку",
+  "text": "Вы получили отметку $grade за $learn от преподавателя $user",
+  "learn": {
+    "id": 777,
+    "lesson_id": 42,
+    "title": "Контрольная работа"
+  },
+  "user": { "id": 3, "name": "Петров Пётр" },
+  "grade": 0.85,
+  "learn_id": 777
+}
+```
+
+| поле | значение |
+|---|---|
+| `text` | текст с токенами `$grade`, `$learn` (прохождение/урок) и `$user` (учитель) |
+| `learn` | расшифровка `$learn`: `{id, lesson_id, title}` |
+| `user` | расшифровка `$user`: `{id, name}` |
+| `grade` | оценка как хранится: 0.0…1.0 |
+| `learn_id` | id прохождения (= `learns.id`) |
+
+> Бэкенд **не форматирует** оценку: в `text` стоит токен `$grade`, а фронт
+> сам подставляет `data.grade` в нужной шкале (например, 0.0…5.0 через
+> `normalizeGradeToRuScale`).
+
+#### Файлы реализации
+
+| файл | роль |
+|---|---|
+| `app/Application/Learn/Actions/GradeLearnAction.php` | после записи оценки диспатчит `LearnGraded` |
+| `app/Domain/Learn/Events/LearnGraded.php` | событие с `learnId`, `lessonId`, `studentId`, `teacherId`, `grade` |
+| `app/Listeners/Learn/SendStudentGradedLearnNotification.php` | загружает ученика/урок/учителя и вызывает `notify()` |
+| `app/Notifications/Learn/StudentGradedLearnNotification.php` | payload с токенами, канал `database` |
+| `app/Enums/NotificationType.php` | FQCN → `studentGradedLearn` + перевод |
+| `lang/ru/notifications.php`, `lang/en/notifications.php` | подпись типа |
+| `tests/Feature/Notifications/StudentGradedLearnNotificationTest.php` | тесты уведомления и авто-push |
 
 ---
 
@@ -884,6 +951,16 @@ navigator.serviceWorker.addEventListener('message', (event) => {
        new \App\Domain\Learn\ValueObjects\UserId(3),\
      ));"
    ```
+10. Уведомление об оценке:
+    - преподаватель оценивает `done`-прохождение
+      (`POST /api/learns/{learn}/grade`, `grade` 0..1);
+    - у ученика в `GET /api/notifications` появляется элемент с
+      `type = "studentGradedLearn"`, `data.learn`, `data.user`,
+      `data.grade`, `data.learn_id`;
+    - в тексте — токены `$grade`, `$learn`, `$user`; оценку фронт
+      форматирует сам из `data.grade`;
+    - на уведомление автоматом уходит push `NewNotifications`
+      (если у ученика есть подписка).
 
 ---
 
@@ -903,6 +980,8 @@ navigator.serviceWorker.addEventListener('message', (event) => {
 | `learnSaved` приходит слишком часто | так и задумано: push уходит на каждое серверное сохранение. Если автосохранение не должно беспокоить учителя, фронт ученика должен использовать локальный `silent`-режим `saveLearn`, не отправляя запрос на сервер |
 | не появляется `studentDoneLearn` | проверь: `learnDone` реально произошёл; автор урока — действующий прямой учитель ученика; слушатель `SendStudentDoneLearnNotification` зарегистрирован в `AppServiceProvider`; при `QUEUE_CONNECTION=redis` запущен queue-worker |
 | `studentDoneLearn` есть в БД, но push `NewNotifications` нет | проверь `push_subscriptions` у учителя и регистрацию слушателя `NotificationSent` в `WebPushServiceProvider` |
+| не появляется `studentGradedLearn` | проверь: оценка действительно выставлена через `POST /learns/{learn}/grade`; слушатель `SendStudentGradedLearnNotification` зарегистрирован в `AppServiceProvider`; при `QUEUE_CONNECTION=redis` запущен queue-worker |
+| у `studentGradedLearn` странная отметка в тексте | бэкенд оценку не форматирует: в тексте токен `$grade`, значение — `data.grade` (0–1); фронт должен подставить его в нужной шкале |
 
 ---
 
