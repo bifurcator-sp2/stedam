@@ -8,7 +8,8 @@
 > [`health-monitoring-spec.md`](health-monitoring-spec.md).
 
 Grafana пока нет — формат метрик и схема БД уже стабильны, дашборд добавим
-позже. Telegram-канал тоже появится позже; `chat_id` уже читаются из env.
+позже. Telegram-алерты работают: `chat_id` читаются из env, отправка — через
+`TelegramAlertSender`.
 
 ---
 
@@ -158,18 +159,23 @@ Scheduler → health:check (раз в минуту)
 Если роль `admin` ещё не создана, listener пишет warning в лог и не роняет
 health-check.
 
-### Telegram (позже)
+### Telegram
 
-В `config/health.php` уже есть:
+Алерты дублируются в Telegram отдельным слушателем
+`SendTelegramHealthAlert` → `TelegramAlertSender`. Это не канал
+`HealthAlertNotification`: нотификация идёт каждому админу из БД, и канал
+разослал бы одинаковый текст в одни и те же чаты по разу на админа.
 
 ```dotenv
-HEALTH_TELEGRAM_ENABLED=false
-HEALTH_TELEGRAM_BOT_TOKEN=
-HEALTH_TELEGRAM_CHAT_IDS=
+HEALTH_TELEGRAM_ENABLED=true
+HEALTH_TELEGRAM_BOT_TOKEN=<token>
+HEALTH_TELEGRAM_CHAT_IDS=123456789,-1001234567890
 ```
 
-`HealthAlertNotification` уже содержит все поля. Позже:
-`via()` → `['database', 'telegram']`, реализация `TelegramChannel`.
+- `chat_ids` — личные chat_id админов или id группы, куда добавлен бот;
+- для личного чата админ должен сначала нажать `/start`;
+- одно событие = одно сообщение на каждый chat_id;
+- ошибки Telegram логируются, health-check не падает.
 
 ---
 

@@ -63,8 +63,11 @@ return [
     ],
 
     /*
-    | Telegram пока только заготовка: chat_id храним в env. Канал появится
-    | позже, HealthAlertNotification уже будет содержать все данные.
+    | Telegram-дубль health-алертов. chat_ids — запятая-разделённый список
+    | админских чатов (личный chat_id или группа). Бот должен быть добавлен
+    | в чат; для личного чата админ должен сначала нажать /start.
+    | Отправку выполняет App\Infrastructure\Telegram\TelegramAlertSender
+    | через слушатель SendTelegramHealthAlert (одно сообщение на событие).
     */
     'telegram' => [
         'enabled' => (bool) env('HEALTH_TELEGRAM_ENABLED', false),

@@ -10,8 +10,9 @@ use Illuminate\Notifications\Notification;
 /**
  * Database-уведомление админам о смене health-статуса.
  *
- * Позже в via() добавится telegram (bot_token/chat_ids уже в config/health.php),
- * сам event/checker при этом менять не придётся.
+ * Telegram-дубль отправляет отдельный слушатель SendTelegramHealthAlert,
+ * а не канал этой нотификации: иначе один и тот же текст ушёл бы в одни и
+ * те же chat_ids по разу на каждого админа из БД.
  */
 final class HealthAlertNotification extends Notification
 {

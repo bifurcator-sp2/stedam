@@ -22,12 +22,11 @@ scheduler, долгоживущие воркеры, кроны, внешние �
 5. рассылает database-уведомления всем администраторам (и browser push через
    существующий WebPush-канал);
 6. отдаёт метрики в формате Prometheus для будущей Grafana;
-7. позволяет позже добавить Telegram-канал без изменения checker'а.
+7. дублирует алерты в Telegram (отдельный слушатель, checker не меняется).
 
 ### 0.2. Вне границ v1
 
 - Установка и настройка Grafana/Prometheus (только контракт `/metrics`).
-- Реализация Telegram-бота (только конфигурация env).
 - Автоматический рестарт контейнеров по health-статусу.
 - APM/трейсинг, профилирование, SLO-расчёты.
 - Мониторинг отдельной реплики queue-worker при горизонтальном
@@ -417,8 +416,9 @@ final readonly class HealthStatusChanged
 - recovery: `title = "Восстановление: <component>"`, `level = info`;
 - browser push отправляется существующим `WebPushServiceProvider` (он слушает
   `NotificationSent` с `channel=database`) — это согласованное поведение;
-- Telegram появится позже: `via()` → `['database', 'telegram']` или отдельный
-  listener, event/checker не меняются.
+- Telegram реализован отдельным слушателем `SendTelegramHealthAlert` →
+  `TelegramAlertSender`: одно сообщение на событие в каждый
+  `HEALTH_TELEGRAM_CHAT_IDS`, без дублей на каждого админа из БД.
 
 ---
 
@@ -561,9 +561,9 @@ scheduler. На VPS — host-cron:
 | `HEALTH_LOCK_SECONDS` | `55` | зарезервировано/для совместимости |
 | `HEALTH_APP_URL` | — | URL для `app.http`; пусто — local `http://laravel.test/up`, prod `http://app/up` |
 | `HEALTH_METRICS_TOKEN` | — | bearer для `/metrics`; пусто — 404 |
-| `HEALTH_TELEGRAM_ENABLED` | `false` | заготовка Telegram |
-| `HEALTH_TELEGRAM_BOT_TOKEN` | — | заготовка |
-| `HEALTH_TELEGRAM_CHAT_IDS` | — | comma-separated chat_id |
+| `HEALTH_TELEGRAM_ENABLED` | `false` | включает Telegram-дубль алертов |
+| `HEALTH_TELEGRAM_BOT_TOKEN` | — | токен бота |
+| `HEALTH_TELEGRAM_CHAT_IDS` | — | comma-separated chat_id админов/группы |
 | `HEALTH_TLS_URL` | `APP_URL` | URL для TLS-проверки |
 | `REQUESTED_ACTIONS_WORKER_HEARTBEAT_PATH` | `storage/framework/requested-actions-worker.heartbeat` | путь heartbeat |
 | `BACKUP_DISK` / `BACKUP_PATH` | `local` / `backups` | диск/каталог бэкапов |
@@ -624,7 +624,7 @@ php artisan test tests/Feature/Health \
    warning до первого запуска после включения мониторинга — это ожидаемо.
 4. **TLS-проверка** из контейнера может дать warning при hairpin NAT;
    проверка сертификата — critical, сетевая ошибка — warning.
-5. **Telegram** пока не реализован: только env/config.
+5. **Telegram** реализован: `SendTelegramHealthAlert` + `TelegramAlertSender`; включается `HEALTH_TELEGRAM_ENABLED`.
 6. **Grafana** пока не установлена: контракт `/metrics` готов.
 7. **Cooldown** в конфиге зарезервирован, но в v1 не применяется; защита от
    флаппинга — через `failure_threshold`/`recovery_threshold`.
@@ -644,5 +644,5 @@ php artisan test tests/Feature/Health \
 6. Проверить `/metrics`, `health:check --force`, записи в
    `health_checks`/`health_check_states`.
 7. При появлении Grafana — настроить scrape и дашборд.
-8. При появлении Telegram — добавить канал и включить
-   `HEALTH_TELEGRAM_ENABLED`.
+8. Для Telegram — задать `HEALTH_TELEGRAM_BOT_TOKEN` и
+   `HEALTH_TELEGRAM_CHAT_IDS`, включить `HEALTH_TELEGRAM_ENABLED`.

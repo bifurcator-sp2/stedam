@@ -17,7 +17,8 @@ use Throwable;
  *
  * Browser push для этих уведомлений отправляется существующим
  * WebPushServiceProvider (он слушает NotificationSent с channel=database).
- * Telegram появится позже отдельным каналом/слушателем.
+ * Telegram-дубль — отдельный слушатель SendTelegramHealthAlert, чтобы не
+ * дублировать сообщение на каждого админа.
  */
 final class NotifyAdminsAboutHealthStatusChange
 {

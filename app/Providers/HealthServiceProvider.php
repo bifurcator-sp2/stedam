@@ -7,6 +7,7 @@ namespace App\Providers;
 use App\Events\HealthStatusChanged;
 use App\Infrastructure\Health\HealthCheckRegistry;
 use App\Listeners\Health\NotifyAdminsAboutHealthStatusChange;
+use App\Listeners\Health\SendTelegramHealthAlert;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
@@ -28,6 +29,13 @@ final class HealthServiceProvider extends ServiceProvider
         Event::listen(
             HealthStatusChanged::class,
             NotifyAdminsAboutHealthStatusChange::class,
+        );
+
+        // Telegram-дубль алерта: одно сообщение на событие, независимо
+        // от количества админов в БД (см. SendTelegramHealthAlert).
+        Event::listen(
+            HealthStatusChanged::class,
+            SendTelegramHealthAlert::class,
         );
     }
 }
