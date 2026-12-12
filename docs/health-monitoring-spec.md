@@ -134,12 +134,67 @@ Scheduler ──every minute──▶ health:check
 | `labels` | jsonb, null | метки |
 | `created_at` / `updated_at` | timestamptz | timestamps |
 
-### 3.3. Retention
+### 3.3. `health_checks_daily` — суточный агрегат
 
-`health:prune --days=N` (по умолчанию `HEALTH_RETENTION_DAYS=90`) удаляет
-`health_checks.checked_at < now - N days`. Запуск — ежедневно в 04:30.
+Одна строка на `(check_key, day)`, где `day` — UTC-сутки.
+
+| Колонка | Тип | Обяз. | Назначение |
+|---|---|---:|---|
+| `id` | bigserial PK | да | |
+| `day` | date | да | UTC-день |
+| `check_key` | varchar(100) | да | ключ проверки |
+| `component` | varchar(50) | да | компонент |
+| `runs` | integer | да | число прогонов за день |
+| `ok_count` | integer | да | прогонов со статусом `ok` |
+| `warning_count` | integer | да | прогонов со статусом `warning` |
+| `critical_count` | integer | да | прогонов со статусом `critical` |
+| `unknown_count` | integer | да | прогонов со статусом `unknown` |
+| `changes_count` | integer | да | число смен эффективного статуса |
+| `avg_duration_ms` | integer, null | нет | средняя длительность |
+| `min_duration_ms` | integer, null | нет | минимальная длительность |
+| `max_duration_ms` | integer, null | нет | максимальная длительность |
+| `first_checked_at` | timestamptz, null | нет | первый прогон дня |
+| `last_checked_at` | timestamptz, null | нет | последний прогон дня |
+| `last_status` | varchar(16), null | нет | последний эффективный статус |
+| `last_status_code` | smallint, null | нет | код последнего статуса |
+| `last_message` | text, null | нет | сообщение последнего прогона |
+| `created_at` / `updated_at` | timestamptz | да | timestamps |
+
+Индексы:
+
+- уникальный `(check_key, day)` — идемпотентный upsert;
+- `(day)` — для месячной очистки.
+
+Заполняется командой `health:aggregate-daily`: она берёт **завершённые**
+UTC-дни из `health_checks` и делает `INSERT ... ON CONFLICT DO UPDATE`.
+Границы суток заданы в UTC (`checked_at AT TIME ZONE 'UTC'`), поэтому
+результат не зависит от таймзоны сессии PostgreSQL.
+
+### 3.4. Retention
+
+- `health:aggregate-daily` — ежедневно в 04:00 UTC агрегирует завершённые
+  дни, которых ещё нет в `health_checks_daily` (в том числе пропущенные
+  за прошлые дни).
+- `health:prune --days=N` (по умолчанию `HEALTH_RETENTION_DAYS=30`)
+  удаляет `health_checks.checked_at < today(UTC) - N days`. Запуск —
+  ежедневно в 04:30. Перед удалением команда доагрегирует пропущенные дни
+  из диапазона удаления; если агрегация упала, удаление не выполняется.
+- `health:prune-daily --days=N` (по умолчанию
+  `HEALTH_DAILY_RETENTION_DAYS=365`) удаляет `health_checks_daily.day <
+  today(UTC) - N days`. Запуск — 1-го числа каждого месяца в 05:00.
 
 `health_check_states` не прунится: это текущее состояние известных проверок.
+
+#### Объём
+
+При 21 проверке (10 × 60 с, 7 × 300 с, 3 × 900 с, 1 × 3600 с) и
+непрерывно работающем scheduler:
+
+- `health_checks`: 16 728 строк/сутки, **501 840 строк за 30 дней**;
+- `health_checks_daily`: 630 строк за 30 дней, ~7 665 строк за год.
+
+Пропущенные тики scheduler уменьшают фактическое число на несколько
+процентов.
 
 ---
 
@@ -474,7 +529,13 @@ queue_oldest_job_age_seconds{queue="default"} 0
 ```php
 Schedule::command('health:check')->everyMinute()->runInBackground();
 
+Schedule::command('health:aggregate-daily')->dailyAt('04:00')
+    ->withoutOverlapping()->onOneServer()->runInBackground();
+
 Schedule::command('health:prune')->dailyAt('04:30')
+    ->withoutOverlapping()->onOneServer();
+
+Schedule::command('health:prune-daily')->monthlyOn(1, '05:00')
     ->withoutOverlapping()->onOneServer();
 
 Schedule::command('health:heartbeat scheduler')->everyMinute();
@@ -495,7 +556,9 @@ Schedule::call(fn () => QueueWorkerHeartbeatJob::dispatch())
 |---|---|
 | `health:check [--force] [--json]` | прогнать due-проверки (или все) |
 | `health:heartbeat <name> [--status=ok] [--message=]` | записать файловый heartbeat |
-| `health:prune [--days=N]` | удалить старую историю |
+| `health:aggregate-daily [--date=Y-m-d] [--days=N] [--all]` | свернуть завершённые UTC-дни в `health_checks_daily` |
+| `health:prune [--days=N]` | доагрегировать пропуски и удалить старые `health_checks` |
+| `health:prune-daily [--days=N]` | удалить старые `health_checks_daily` |
 
 ### 12.3. Очередь
 
@@ -510,7 +573,9 @@ Schedule::call(fn () => QueueWorkerHeartbeatJob::dispatch())
 ## 13. Конкурентность и ошибки
 
 - `health:check` — один процесс: файловый `flock`;
-- `health:prune` — cache-локи, пропуск при недоступном Redis допустим;
+- `health:aggregate-daily`, `health:prune`, `health:prune-daily` —
+  cache-локи `withoutOverlapping`/`onOneServer`, пропуск при недоступном
+  Redis допустим (следующий запуск доберёт пропущенные дни);
 - `QueueWorkerHeartbeatJob` — `ShouldBeUnique`;
 - проверки изолированы: исключение одной не мешает остальным;
 - общий сбой `health:check` (например, БД недоступна) → команда возвращает
@@ -557,7 +622,8 @@ scheduler. На VPS — host-cron:
 |---|---|---|
 | `HEALTH_ENABLED` | `true` | глобальный выключатель |
 | `HEALTH_INTERVAL` | `60` | общий интервал checker'а (справочно) |
-| `HEALTH_RETENTION_DAYS` | `90` | retention `health_checks` |
+| `HEALTH_RETENTION_DAYS` | `30` | retention `health_checks`, дней |
+| `HEALTH_DAILY_RETENTION_DAYS` | `365` | retention `health_checks_daily`, дней |
 | `HEALTH_LOCK_SECONDS` | `55` | зарезервировано/для совместимости |
 | `HEALTH_APP_URL` | — | URL для `app.http`; пусто — local `http://laravel.test/up`, prod `http://app/up` |
 | `HEALTH_METRICS_TOKEN` | — | bearer для `/metrics`; пусто — 404 |
@@ -588,16 +654,20 @@ scheduler. На VPS — host-cron:
   - формат Prometheus, ключевые метрики.
 - `tests/Feature/Health/HeartbeatCheckTest.php`:
   - missing → warning; fresh → ok; stale → critical.
+- `tests/Feature/Health/HealthDailyAggregationTest.php`:
+  - суточный агрегат по каждому `check_key`;
+  - идемпотентный upsert и явный `--date` для пересборки дня;
+  - добор пропущенных дней, `--days`, `--all`, валидация опций;
+  - `health:prune` доагрегирует день перед удалением сырья;
+  - `health:prune-daily` удаляет агрегаты старше retention.
 
 Прогон:
 
 ```bash
-php artisan test tests/Feature/Health \
-  tests/Unit/Infrastructure/WebPush \
-  tests/Feature/Notifications
+php artisan test tests/Feature/Health
 ```
 
-Текущий результат: **29 passed, 89 assertions**.
+Текущий результат: **21 passed, 90 assertions**.
 
 ### 17.1. Приёмочные критерии
 
@@ -609,6 +679,8 @@ php artisan test tests/Feature/Health \
 - [x] `/metrics` защищён токеном и отдаёт Prometheus-текст.
 - [x] heartbeat'ы scheduler/queue/pre-grader/requested-actions/кронов.
 - [x] host-cron watchdog проверяет `/up` и `scheduler.heartbeat`.
+- [x] `health_checks_daily` заполняется раз в сутки и идемпотентен.
+- [x] сырьё хранится 30 дней, агрегаты — год; очистка не теряет историю.
 - [x] Документация и env-примеры обновлены.
 
 ---

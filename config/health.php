@@ -45,7 +45,14 @@ return [
     // Общий интервал запуска health:check (обычно раз в минуту).
     'interval' => (int) env('HEALTH_INTERVAL', 60),
 
-    'retention_days' => (int) env('HEALTH_RETENTION_DAYS', 90),
+    // Сырые прогоны (health_checks) храним 30 дней. Раз в сутки они
+    // сворачиваются в health_checks_daily, поэтому дольше держать сырьё
+    // незачем.
+    'retention_days' => (int) env('HEALTH_RETENTION_DAYS', 30),
+
+    // Суточные агрегаты (health_checks_daily) храним год. Чистятся раз в
+    // месяц.
+    'daily_retention_days' => (int) env('HEALTH_DAILY_RETENTION_DAYS', 365),
 
     // Блокировка, чтобы health:check не наложился сам на себя.
     'lock_seconds' => (int) env('HEALTH_LOCK_SECONDS', 55),

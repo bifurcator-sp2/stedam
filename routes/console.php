@@ -93,8 +93,23 @@ Schedule::command('health:check')
     ->everyMinute()
     ->runInBackground();
 
+// Сначала сворачиваем завершённый день в health_checks_daily, затем
+// чистим сырьё. health:prune сам доагрегирует пропущенные дни, но штатный
+// порядок всё равно aggregate → prune.
+Schedule::command('health:aggregate-daily')
+    ->dailyAt('04:00')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();
+
 Schedule::command('health:prune')
     ->dailyAt('04:30')
+    ->withoutOverlapping()
+    ->onOneServer();
+
+// Суточные агрегаты живут год; чистим раз в месяц.
+Schedule::command('health:prune-daily')
+    ->monthlyOn(1, '05:00')
     ->withoutOverlapping()
     ->onOneServer();
 

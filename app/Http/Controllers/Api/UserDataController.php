@@ -161,8 +161,10 @@ class UserDataController extends Controller
             // Группа настроек рукописного ввода
             'settings.ink' => ['nullable', 'array'],
 
-            // Конкретные параметры рукописного ввода
-            'settings.ink.penSize' => ['nullable', 'integer', 'min:1', 'max:100'],
+            // Конкретные параметры рукописного ввода.
+            // Диапазоны совпадают с Whiteboard.vue (PEN_LIMITS из pen.js):
+            // толщина пера — дробная (R = penSize / 2), 0.2..20 px.
+            'settings.ink.penSize' => ['nullable', 'numeric', 'min:0.2', 'max:20'],
             'settings.ink.eraserSize' => ['nullable', 'integer', 'min:1', 'max:200'],
             'settings.ink.bg' => ['nullable', 'string', Rule::in(['none', 'lined', 'grid', 'dots'])],
             'settings.ink.bgOpacity' => ['nullable', 'numeric', 'min:0', 'max:1'],
@@ -172,7 +174,8 @@ class UserDataController extends Controller
             // Поведение пера (давление / сглаживание / стабилизатор)
             // boolean принимает true/false/1/0 — JSON от Whiteboard шлёт настоящие bool
             'settings.ink.pressureEnabled' => ['nullable', 'boolean'],
-            // множители толщины: дробные (шаг 0.05 в UI), поэтому numeric, не integer
+            // @deprecated Легаси-кривая давления: её ещё могут прислать старые
+            // профили, новая модель — pscale (миграцию делает фронт).
             'settings.ink.minPressureWidth' => ['nullable', 'numeric', 'min:0.1', 'max:1'],
             'settings.ink.maxPressureWidth' => ['nullable', 'numeric', 'min:1', 'max:3'],
             'settings.ink.smoothingEnabled' => ['nullable', 'boolean'],
@@ -184,6 +187,14 @@ class UserDataController extends Controller
             'settings.ink.penOnly' => ['nullable', 'boolean'],
             // стабилизатор: целое 0..100 (слайдер шагает по 5); легаси-имя сглаживания
             'settings.ink.stabilizer' => ['nullable', 'integer', 'min:0', 'max:100'],
+            // вытянутость пятна: расстояние между фокусами 2c, px (0 — круг; ≤ 2R и ≤ 3)
+            'settings.ink.focal' => ['nullable', 'numeric', 'min:0', 'max:3'],
+            // угол наклона эллипса пятна, градусы
+            'settings.ink.penAngle' => ['nullable', 'numeric', 'min:0', 'max:180'],
+            // жёсткость краёв пятна, % (100 — чёткий край, меньше — мягкое гало)
+            'settings.ink.hardness' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            // учитывать наклон пера (tiltX/tiltY): раскрывает пятно и доворачивает угол
+            'settings.ink.tiltEnabled' => ['nullable', 'boolean'],
         ]);
 
         return $validator->validate();

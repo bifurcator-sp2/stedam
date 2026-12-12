@@ -71,10 +71,61 @@ Scheduler → health:check (раз в минуту)
 Нужна для `/metrics`, быстрых запросов «что сейчас» и порогов
 `failure_threshold` / `recovery_threshold`.
 
+### `health_checks_daily` — суточный агрегат
+
+Одна строка на `check_key` за UTC-сутки. Заполняется командой
+`health:aggregate-daily` из `health_checks`; после этого сырые строки
+можно удалять.
+
+| колонка | назначение |
+|---|---|
+| `day` | UTC-день |
+| `check_key` / `component` | проверка и компонент |
+| `runs` | сколько раз проверка прогналась за день |
+| `ok_count` / `warning_count` / `critical_count` / `unknown_count` | распределение эффективных статусов |
+| `changes_count` | сколько раз менялся эффективный статус |
+| `avg_duration_ms` / `min_duration_ms` / `max_duration_ms` | длительность за день |
+| `first_checked_at` / `last_checked_at` | границы прогонов |
+| `last_status` / `last_status_code` / `last_message` | последний результат дня |
+
+Уникальный индекс `(check_key, day)` делает повторную агрегацию
+идемпотентной: строка обновляется через upsert, дублей нет.
+
 ### Retention
 
-`health:prune` раз в сутки в 04:30 удаляет `health_checks` старше
-`HEALTH_RETENTION_DAYS` (по умолчанию 90 дней).
+- `health:aggregate-daily` — ежедневно в 04:00 UTC сворачивает все
+  завершённые UTC-дни, которых ещё нет в агрегате. Это же добирает
+  пропуски, если scheduler несколько дней не работал.
+- `health:prune` — ежедневно в 04:30 удаляет `health_checks` старше
+  `HEALTH_RETENTION_DAYS` (по умолчанию **30 дней**). Перед удалением
+  доагрегирует пропущенные дни, поэтому сырьё не теряется, даже если
+  агрегация отставала.
+- `health:prune-daily` — 1-го числа каждого месяца в 05:00 удаляет
+  `health_checks_daily` старше `HEALTH_DAILY_RETENTION_DAYS`
+  (по умолчанию **365 дней**).
+
+`health_check_states` не прунится: это текущее состояние известных проверок.
+
+### Объём
+
+При текущем `config/health.php` — 21 проверка: 10 с `interval=60`,
+7 с `interval=300`, 3 с `interval=900`, 1 с `interval=3600`. Оценка —
+для непрерывно работающего scheduler; если отдельные тики пропускаются,
+фактическое число будет на несколько процентов меньше.
+
+```text
+10 × 1440 = 14 400
+ 7 ×  288 =  2 016
+ 3 ×   96 =    288
+ 1 ×   24 =     24
+---------------------
+за сутки    16 728
+за 30 дней 501 840
+```
+
+То есть в `health_checks` за 30 дней накапливается около **502 тысяч
+строк**. В `health_checks_daily` за 30 дней будет всего 630 строк
+(21 × 30), а за год — около 7 665 строк.
 
 ---
 
@@ -259,7 +310,13 @@ php artisan health:check --json     # машинный вывод
 php artisan health:heartbeat scheduler
 php artisan health:heartbeat cron.learn_make_grades --status=ok
 
-php artisan health:prune --days=90
+php artisan health:aggregate-daily              # добрать все пропущенные дни
+php artisan health:aggregate-daily --days=7     # последние 7 завершённых дней
+php artisan health:aggregate-daily --date=2026-12-10
+php artisan health:aggregate-daily --all        # переагрегировать всё
+
+php artisan health:prune --days=30               # сырьё: 30 дней
+php artisan health:prune-daily --days=365        # агрегаты: год
 ```
 
 ---
@@ -269,7 +326,10 @@ php artisan health:prune --days=90
 - `HEALTH_ENABLED=false` полностью выключает checker.
 - `HEALTH_APP_URL` — явный URL для `app.http`; пусто — local
   `http://laravel.test/up`, prod `http://app/up`.
-- `HEALTH_RETENTION_DAYS` — retention истории.
+- `HEALTH_RETENTION_DAYS` — retention сырых `health_checks`, по умолчанию
+  30 дней.
+- `HEALTH_DAILY_RETENTION_DAYS` — retention `health_checks_daily`, по
+  умолчанию 365 дней.
 - `HEALTH_METRICS_TOKEN` — без него `/metrics` отдаёт 404.
 - `HEALTH_TLS_URL` — URL для проверки сертификата; пусто — `APP_URL`.
 
