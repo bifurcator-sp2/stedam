@@ -3,164 +3,286 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="STEDAM.RU — платформа авторских программ обучения: преподаватели создают курсы, ученики осваивают материал через практические проекты.">
+    <meta name="theme-color" content="#ffffff">
     <title>STEDAM.RU — авторские программы обучения</title>
-
-    <!-- Bootstrap 5 CSS -->
-    <link
-        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-        rel="stylesheet"
-        integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
-        crossorigin="anonymous"
-    >
 
     <style>
         :root {
-            --stedam-blue: #1e73be;
-            --stedam-dark: #1c2b4a;
-            --stedam-orange: #f57c1f;
+            color-scheme: light;
+
+            /* Палитра в стиле Nuxt UI: нейтральная база + фирменный синий */
+            --bg: #ffffff;
+            --bg-muted: #fafafa;
+            --card: #ffffff;
+            --border: #e5e5e5;
+            --text-highlighted: #171717;
+            --text: #404040;
+            --text-muted: #737373;
+            --primary: #1e7bc0;
+            --primary-hover: #1868a3;
+            --primary-fg: #ffffff;
+            --focus: #2b9be0;
+
+            --radius: 6px;
+            --glow: rgba(43, 155, 224, 0.10);
+        }
+
+        .dark {
+            color-scheme: dark;
+
+            --bg: #0a0a0a;
+            --bg-muted: #171717;
+            --card: #141414;
+            --border: #262626;
+            --text-highlighted: #ffffff;
+            --text: #e5e5e5;
+            --text-muted: #a3a3a3;
+            --primary: #2b9be0;
+            --primary-hover: #4aa9e6;
+            --focus: #4aa9e6;
+            --glow: rgba(43, 155, 224, 0.14);
+        }
+
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
         }
 
         body {
+            margin: 0;
             min-height: 100vh;
+            min-height: 100svh;
             display: flex;
             align-items: center;
             justify-content: center;
-            background: linear-gradient(135deg, #f8fafc 0%, #eef4fb 100%);
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            color: var(--stedam-dark);
             padding: 2rem 1rem;
+            background-color: var(--bg);
+            background-image: radial-gradient(ellipse 80% 55% at 50% 0%, var(--glow), transparent 65%);
+            color: var(--text);
+            font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            font-size: 16px;
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
         }
 
-        .landing-card {
-            max-width: 720px;
+        .page {
             width: 100%;
-            background: #ffffff;
-            border-radius: 1.5rem;
-            padding: 3rem 2.5rem;
-            box-shadow: 0 20px 60px rgba(28, 43, 74, 0.08);
+            max-width: 28rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .card {
+            width: 100%;
+            padding: 2.5rem 2rem;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background-color: var(--card);
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
             text-align: center;
         }
 
-        .landing-logo {
-            max-width: 220px;
-            width: 100%;
+        /* Логотип в «плитке», чтобы он читался на любом фоне */
+        .logo {
+            display: inline-flex;
+            padding: 0.75rem;
+            border-radius: 18px;
+            background-color: #ffffff;
+            box-shadow:
+                0 0 0 1px rgba(0, 0, 0, 0.06),
+                0 1px 2px rgba(0, 0, 0, 0.06);
+        }
+
+        .logo img {
+            display: block;
+            width: 9.5rem;
             height: auto;
-            margin-bottom: 2rem;
+            border-radius: 8px;
         }
 
-        .landing-title {
-            font-size: 1.75rem;
-            font-weight: 700;
-            margin-bottom: 1.25rem;
-            color: var(--stedam-dark);
-        }
-
-        .landing-description {
-            font-size: 1.0625rem;
-            line-height: 1.65;
-            color: #4a5568;
-            margin-bottom: 2.5rem;
-        }
-
-        .btn-stedam {
-            background-color: var(--stedam-blue);
-            border-color: var(--stedam-blue);
-            color: #fff;
+        .title {
+            margin: 1.5rem 0 0;
+            font-size: clamp(1.375rem, 1.2rem + 0.7vw, 1.5rem);
             font-weight: 600;
-            padding: 0.875rem 2.5rem;
-            border-radius: 0.75rem;
-            font-size: 1.0625rem;
-            transition: all 0.2s ease;
+            line-height: 1.25;
+            letter-spacing: -0.02em;
+            color: var(--text-highlighted);
         }
 
-        .btn-stedam:hover,
-        .btn-stedam:focus {
-            background-color: #175a96;
-            border-color: #175a96;
-            color: #fff;
-            transform: translateY(-2px);
-            box-shadow: 0 10px 24px rgba(30, 115, 190, 0.25);
+        .description {
+            margin: 0.75rem 0 0;
+            font-size: 0.9375rem;
+            line-height: 1.65;
+            color: var(--text-muted);
         }
 
-        /* Планшеты и небольшие экраны */
-        @media (max-width: 768px) {
-            .landing-card {
-                padding: 2.5rem 1.75rem;
-                border-radius: 1.25rem;
-            }
-
-            .landing-logo {
-                max-width: 180px;
-                margin-bottom: 1.5rem;
-            }
-
-            .landing-title {
-                font-size: 1.5rem;
-            }
-
-            .landing-description {
-                font-size: 1rem;
-                margin-bottom: 2rem;
-            }
-
-            .btn-stedam {
-                width: 100%;
-                padding: 0.875rem 1.5rem;
-            }
+        .actions {
+            margin-top: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.625rem;
         }
 
-        /* Телефоны */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            min-height: 2.5rem;
+            padding: 0.5rem 1rem;
+            border: 1px solid transparent;
+            border-radius: var(--radius);
+            font-size: 0.9375rem;
+            font-weight: 500;
+            line-height: 1.2;
+            text-decoration: none;
+            white-space: nowrap;
+            cursor: pointer;
+            transition:
+                background-color 0.15s ease,
+                border-color 0.15s ease,
+                box-shadow 0.15s ease,
+                transform 0.15s ease;
+        }
+
+        .btn svg {
+            width: 1rem;
+            height: 1rem;
+            flex: none;
+        }
+
+        .btn-primary {
+            background-color: var(--primary);
+            color: var(--primary-fg);
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+        }
+
+        .btn-primary:hover {
+            background-color: var(--primary-hover);
+        }
+
+        .btn-secondary {
+            background-color: var(--card);
+            border-color: var(--border);
+            color: var(--text-highlighted);
+        }
+
+        .btn-secondary:hover {
+            background-color: var(--bg-muted);
+        }
+
+        .btn:active {
+            transform: translateY(1px);
+        }
+
+        .btn:focus-visible {
+            outline: 2px solid var(--focus);
+            outline-offset: 2px;
+        }
+
+        .hint {
+            margin: 1rem 0 0;
+            font-size: 0.75rem;
+            line-height: 1.5;
+            color: var(--text-muted);
+        }
+
+        .footer {
+            margin: 1.5rem 0 0;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
         @media (max-width: 480px) {
             body {
-                padding: 1rem 0.75rem;
+                padding: 1.25rem 0.875rem;
             }
 
-            .landing-card {
+            .card {
                 padding: 2rem 1.25rem;
-                border-radius: 1rem;
+                border-radius: 10px;
             }
 
-            .landing-logo {
-                max-width: 150px;
+            .logo {
+                padding: 0.625rem;
             }
 
-            .landing-title {
-                font-size: 1.375rem;
+            .logo img {
+                width: 8rem;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .btn {
+                transition: none;
+            }
+
+            .btn:active {
+                transform: none;
             }
         }
     </style>
+
+    {{-- Тёмная тема — та же настройка, что и у Nuxt-приложения --}}
+    <script>
+        (function () {
+            var mode = null;
+            try {
+                mode = window.localStorage.getItem('nuxt-color-mode');
+            } catch (e) {
+                mode = null;
+            }
+            var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (mode === 'dark' || (mode !== 'light' && prefersDark)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
 </head>
 <body>
-<main class="landing-card">
-    <!-- Логотип -->
-    <img
-        src="{{ asset('images/stedam560.jpg') }}"
-        alt="STEDAM.RU"
-        class="landing-logo"
-    >
+<main class="page">
+    <div class="card">
+        <span class="logo">
+            <img src="{{ asset('images/stedam560.jpg') }}" alt="STEDAM.RU" width="560" height="560">
+        </span>
 
-    <!-- Заголовок -->
-    <h1 class="landing-title">Авторские программы обучения</h1>
+        <h1 class="title">Авторские программы обучения</h1>
 
-    <!-- Краткое описание -->
-    <p class="landing-description">
-        STEDAM.RU — платформа, где преподаватели создают собственные авторские
-        программы обучения, а ученики осваивают материал через практические
-        проекты. Преподаватели делятся экспертизой, ученики получают реальный
-        опыт — и всё это в одном пространстве.
-    </p>
+        <p class="description">
+            STEDAM.RU — платформа, где преподаватели создают собственные авторские
+            программы обучения, а ученики осваивают материал через практические
+            проекты. Преподаватели делятся экспертизой, ученики получают реальный
+            опыт — и всё это в одном пространстве.
+        </p>
 
-    <!-- Ссылка в приложение -->
-    <a href="/app" class="btn btn-stedam">
-        Перейти в приложение
-    </a>
+        <div class="actions">
+            <a href="{{ url('/app') }}" class="btn btn-primary">
+                <span>Перейти в приложение</span>
+                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path d="M7.2 4.3a.75.75 0 0 1 1.06 0l5 5a.75.75 0 0 1 0 1.06l-5 5a.75.75 0 1 1-1.06-1.06L11.64 10 7.2 5.36a.75.75 0 0 1 0-1.06Z"/>
+                </svg>
+            </a>
+
+            <a href="{{ asset('stedam.apk') }}"
+               class="btn btn-secondary"
+               type="application/vnd.android.package-archive"
+               download="stedam.apk">
+                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path d="M10.75 2.75a.75.75 0 0 0-1.5 0v8.614L6.295 8.235a.75.75 0 1 0-1.09 1.03l4.25 4.5a.75.75 0 0 0 1.09 0l4.25-4.5a.75.75 0 0 0-1.09-1.03l-2.955 3.129V2.75Z"/>
+                    <path d="M3.5 12.75a.75.75 0 0 0-1.5 0v2.5A2.75 2.75 0 0 0 4.75 18h10.5A2.75 2.75 0 0 0 18 15.25v-2.5a.75.75 0 0 0-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5Z"/>
+                </svg>
+                <span>Скачать APK</span>
+            </a>
+        </div>
+
+        <p class="hint">Приложение для Android</p>
+    </div>
+
+    <p class="footer">© {{ date('Y') }} STEDAM.RU</p>
 </main>
-
-<!-- Bootstrap 5 JS (необязательно для этой страницы, но полезно на будущее) -->
-<script
-    src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
-    integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
-    crossorigin="anonymous"
-></script>
 </body>
 </html>
