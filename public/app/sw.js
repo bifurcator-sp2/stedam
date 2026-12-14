@@ -4,7 +4,7 @@
 // поэтому регистрируется со scope '/app/'.
 // Не бандлится и не хешируется — статический файл из public/.
 
-const DEFAULT_URL = '/app/notifications'
+const DEFAULT_URL = '/app/profile/notifications'
 const DEFAULT_TITLE = 'NewNotifications'
 const DEFAULT_ICON = '/app/favicon.ico'
 
