@@ -1,0 +1,479 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Application\Scheduling\Queries;
+
+use App\Application\Scheduling\DTOs\SandboxVirtualPlan;
+use App\Application\Scheduling\DTOs\ScheduleSandboxDay;
+use App\Application\Scheduling\DTOs\ScheduleSandboxEntry;
+use App\Application\Scheduling\DTOs\ScheduleSandboxPlan;
+use App\Application\Scheduling\DTOs\ScheduleSandboxPreview;
+use App\Application\Scheduling\DTOs\ScheduleSandboxSlot;
+use App\Application\Scheduling\DTOs\ScheduleTraceCollection;
+use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
+use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
+use App\Application\Scheduling\Services\DomainScheduleCalculator;
+use App\Domain\LearningDomains\Entities\LearnDomain;
+use App\Domain\Scheduling\Exceptions\InvalidPlan;
+use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
+use App\Domain\Scheduling\Services\CoursePlanner;
+use App\Domain\Scheduling\Services\ManualScheduleIntervals;
+use App\Domain\Scheduling\Services\SchedulePlanner;
+use App\Domain\Scheduling\Trace\ScheduleTrace;
+use App\Domain\Scheduling\ValueObjects\LocalDate;
+use App\Domain\Scheduling\ValueObjects\PlanObject;
+use App\Domain\Scheduling\ValueObjects\PlanRules;
+use App\Domain\Scheduling\ValueObjects\TimeInterval;
+use DateTimeImmutable;
+use DateTimeZone;
+use LogicException;
+
+/**
+ * Песочница расписания: сухой прогон поверх текущего домена
+ * (docs/scheduler-api-spec.md §4.4).
+ *
+ * Планы рассчитываются по приоритету: сначала ритмичные (weeklyRhythm), затем
+ * неритмичные; внутри группы — реальные в порядке id, затем виртуальные в
+ * переданном порядке. Ручные слоты всех планов резервируются глобально.
+ * Ничего не сохраняется: используются только read-порты, планировщики и
+ * каталог курсов.
+ */
+final readonly class GetScheduleSandboxPreviewQuery
+{
+    public const VIRTUAL_OBJECT = 'sandbox.course';
+
+    public function __construct(
+        private PlaneScheduleRepositoryInterface $plans,
+        private CourseCatalogPortInterface $catalog,
+        private DomainScheduleCalculator $calculator,
+        private CoursePlanner $coursePlanner,
+        private SchedulePlanner $schedulePlanner,
+        private int $horizonDays = 730,
+        private int $maxDays = 366,
+    ) {}
+
+    /**
+     * @param list<SandboxVirtualPlan> $virtualPlans
+     * @param ScheduleTraceCollection|null $traces если задан, по каждому
+     *        реальному и виртуальному плану собирается подробная трасса
+     */
+    public function execute(
+        LearnDomain $domain,
+        LocalDate $dateFrom,
+        LocalDate $dateTo,
+        array $virtualPlans,
+        ?ScheduleTraceCollection $traces = null,
+    ): ScheduleSandboxPreview {
+        if ($dateFrom->isAfter($dateTo)) {
+            throw new InvalidScheduleConstraint('Sandbox date_from must not be after date_to');
+        }
+
+        $days = $this->viewDays($dateFrom, $dateTo);
+        $timezone = $domain->timezone();
+        $tz = $timezone->toDateTimeZone();
+        $domainRules = $domain->rules();
+        $virtualRules = $domainRules->withoutSubjects();
+
+        $domainId = $domain->id()
+            ?? throw new LogicException('Sandbox requires a saved learn domain');
+
+        /** @var array<string, array<int, DateTimeImmutable>> $virtualManualStarts */
+        $virtualManualStarts = [];
+        /** @var list<TimeInterval> $virtualManualIntervals */
+        $virtualManualIntervals = [];
+
+        foreach ($virtualPlans as $virtualPlan) {
+            $manualStarts = $virtualPlan->rules
+                ->manualSchedules()
+                ->entriesForCourse($virtualPlan->key);
+
+            $virtualManualStarts[$virtualPlan->key] = $manualStarts;
+
+            foreach ($manualStarts as $start) {
+                $virtualManualIntervals[] = ManualScheduleIntervals::forStart($start);
+            }
+        }
+
+        $realPlans = $this->plans->listActiveByDomain($domainId);
+
+        /** @var list<TimeInterval> $allManualIntervals */
+        $allManualIntervals = $virtualManualIntervals;
+
+        /** @var array<int, array<int, int>> $realManualLessonByStartTime */
+        $realManualLessonByStartTime = [];
+        foreach ($realPlans as $plan) {
+            $planId = $plan->id()
+                ?? throw new LogicException('Active plane schedule must have an id');
+            $object = $plan->object();
+            $manualByStartTime = [];
+
+            foreach ($plan->rules()
+                ->manualSchedules()
+                ->entriesForCourse((string) $object->objectId) as $manualLessonNumber => $manualStart
+            ) {
+                $manualByStartTime[$manualStart->getTimestamp()] = $manualLessonNumber;
+                $allManualIntervals[] = ManualScheduleIntervals::forStart($manualStart);
+            }
+
+            $realManualLessonByStartTime[$planId->value] = $manualByStartTime;
+        }
+
+        /** @var list<array{index: int, plan: SandboxVirtualPlan}> $rhythmicVirtualPlans */
+        $rhythmicVirtualPlans = [];
+        /** @var list<array{index: int, plan: SandboxVirtualPlan}> $regularVirtualPlans */
+        $regularVirtualPlans = [];
+
+        foreach (array_values($virtualPlans) as $virtualIndex => $virtualPlan) {
+            $entry = ['index' => $virtualIndex, 'plan' => $virtualPlan];
+            if ($virtualPlan->rules->hasWeeklyRhythm()) {
+                $rhythmicVirtualPlans[] = $entry;
+            } else {
+                $regularVirtualPlans[] = $entry;
+            }
+        }
+
+        /** @var list<TimeInterval> $autoOccupied */
+        $autoOccupied = [];
+
+        /**
+         * @param list<array{index: int, plan: SandboxVirtualPlan}> $group
+         * @return array<int, array{planned: mixed, error: ?string}>
+         */
+        $planVirtualGroup = function (array $group) use (
+            &$autoOccupied,
+            $allManualIntervals,
+            $virtualManualStarts,
+            $virtualRules,
+            $timezone,
+            $traces,
+        ): array {
+            $results = [];
+
+            foreach ($group as $entry) {
+                $virtualIndex = $entry['index'];
+                $virtualPlan = $entry['plan'];
+                $planObject = new PlanObject(self::VIRTUAL_OBJECT, $virtualIndex + 1);
+                $trace = $traces !== null ? new ScheduleTrace() : null;
+
+                try {
+                    $planned = $this->coursePlanner->plan(
+                        lessonIds: range(1, $virtualPlan->lessonsCount),
+                        dateFrom: $virtualPlan->dateFrom,
+                        durationHours: $virtualPlan->lessonsCount,
+                        planRules: $virtualPlan->rules,
+                        rules: $virtualRules,
+                        object: $planObject,
+                        timezone: $timezone,
+                        occupied: array_merge($allManualIntervals, $autoOccupied),
+                        horizonDays: $this->horizonDays,
+                        manualStarts: $virtualManualStarts[$virtualPlan->key] ?? [],
+                        trace: $trace,
+                    );
+                } catch (InvalidPlan $exception) {
+                    // Ручные слоты этого плана уже зарезервированы глобально.
+                    // Показывать остальные планы без них или частично применять
+                    // ручную раскладку нельзя — это ошибка сценария.
+                    if (($virtualManualStarts[$virtualPlan->key] ?? []) !== []) {
+                        throw $exception;
+                    }
+
+                    $results[$virtualIndex] = [
+                        'planned' => null,
+                        'error' => $exception->getMessage(),
+                    ];
+
+                    continue;
+                }
+
+                if ($trace !== null) {
+                    $traces->addSandbox($virtualPlan->key, $trace);
+                }
+
+                $manualStartTimestamps = [];
+                foreach ($virtualManualStarts[$virtualPlan->key] ?? [] as $start) {
+                    $manualStartTimestamps[$start->getTimestamp()] = true;
+                }
+
+                foreach ($planned->occurrences() as $occurrence) {
+                    if (!isset($manualStartTimestamps[$occurrence->interval->start->getTimestamp()])) {
+                        $autoOccupied[] = $occurrence->interval;
+                    }
+                }
+
+                $results[$virtualIndex] = [
+                    'planned' => $planned,
+                    'error' => null,
+                ];
+            }
+
+            return $results;
+        };
+
+        // 1. Реальные ритмичные планы.
+        $realSchedules = $this->calculator->planAll(
+            $domain,
+            null,
+            $virtualManualIntervals,
+            $traces,
+            static fn ($plan): bool => $plan->rules()->hasWeeklyRhythm(),
+        );
+        foreach ($realSchedules as $planId => $planned) {
+            $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
+            foreach ($planned->occurrences() as $occurrence) {
+                if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
+                    $autoOccupied[] = $occurrence->interval;
+                }
+            }
+        }
+
+        // 2. Виртуальные ритмичные планы — после реальных ритмичных, но до
+        //    неритмичных планов любого происхождения.
+        $virtualResults = $planVirtualGroup($rhythmicVirtualPlans);
+
+        // 3. Реальные неритмичные планы уступают всем ритмичным.
+        $realRegularSchedules = $this->calculator->planAll(
+            $domain,
+            null,
+            $virtualManualIntervals,
+            $traces,
+            static fn ($plan): bool => !$plan->rules()->hasWeeklyRhythm(),
+            $autoOccupied,
+        );
+        $realSchedules += $realRegularSchedules;
+        foreach ($realRegularSchedules as $planId => $planned) {
+            $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
+            foreach ($planned->occurrences() as $occurrence) {
+                if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
+                    $autoOccupied[] = $occurrence->interval;
+                }
+            }
+        }
+
+        // 4. Виртуальные неритмичные планы — последними.
+        $virtualResults += $planVirtualGroup($regularVirtualPlans);
+
+        $occupiedForView = array_merge($allManualIntervals, $autoOccupied);
+
+        /** @var array<string, array<int, list<ScheduleSandboxEntry>>> $entriesByDate */
+        $entriesByDate = [];
+        /** @var list<string> $comments */
+        $comments = [];
+        /** @var array<int, TimeInterval> $intervalsByStart */
+        $intervalsByStart = [];
+        /** @var array<int, ?string> $courseTitles */
+        $courseTitles = [];
+
+        foreach ($realPlans as $plan) {
+            $planId = $plan->id()
+                ?? throw new LogicException('Active plane schedule must have an id');
+
+            $planned = $realSchedules[$planId->value] ?? null;
+            if ($planned === null) {
+                throw new LogicException(
+                    "Sandbox background schedule is missing for plan {$planId->value}"
+                );
+            }
+
+            $object = $plan->object();
+            $courseId = $object->objectId;
+            $manualStartsByTimestamp = $realManualLessonByStartTime[$planId->value] ?? [];
+
+            if (!array_key_exists($courseId, $courseTitles)) {
+                $courseTitles[$courseId] = $this->catalog->course($courseId)?->title()->value;
+            }
+
+            $courseLabel = $courseTitles[$courseId] ?? "Курс #{$courseId}";
+
+            foreach ($planned->comments() as $comment) {
+                $comments[] = "{$courseLabel}: {$comment}";
+            }
+
+            foreach ($planned->occurrences() as $lessonIndex => $occurrence) {
+                $this->addEntry(
+                    entriesByDate: $entriesByDate,
+                    intervalsByStart: $intervalsByStart,
+                    interval: $occurrence->interval,
+                    timezone: $tz,
+                    entry: ScheduleSandboxEntry::background(
+                        planeScheduleId: $planId->value,
+                        object: $object->object,
+                        objectId: $object->objectId,
+                        courseTitle: $courseTitles[$courseId],
+                        lessonId: $occurrence->lessonId,
+                        lessonNumber: $lessonIndex + 1,
+                        manual: ($manualStartsByTimestamp[$occurrence->interval->start->getTimestamp()] ?? null)
+                            === $lessonIndex + 1,
+                    ),
+                );
+            }
+        }
+
+        /** @var list<ScheduleSandboxPlan> $planSummaries */
+        $planSummaries = [];
+
+        foreach (array_values($virtualPlans) as $virtualIndex => $virtualPlan) {
+            $result = $virtualResults[$virtualIndex] ?? null;
+            if ($result === null) {
+                throw new LogicException(
+                    "Sandbox virtual schedule is missing for plan {$virtualPlan->key}"
+                );
+            }
+
+            if ($result['planned'] === null) {
+                $planSummaries[] = ScheduleSandboxPlan::failed(
+                    key: $virtualPlan->key,
+                    title: $virtualPlan->title,
+                    lessonsCount: $virtualPlan->lessonsCount,
+                    dateFrom: $virtualPlan->dateFrom,
+                    message: $result['error'] ?? 'Планирование не удалось',
+                );
+
+                continue;
+            }
+
+            $planned = $result['planned'];
+            $manualStartTimestampToLesson = [];
+            foreach ($virtualManualStarts[$virtualPlan->key] ?? [] as $manualLesson => $start) {
+                $manualStartTimestampToLesson[$start->getTimestamp()] = $manualLesson;
+            }
+
+            foreach ($planned->comments() as $comment) {
+                $comments[] = "{$virtualPlan->title}: {$comment}";
+            }
+
+            foreach ($planned->occurrences() as $lessonIndex => $occurrence) {
+                $this->addEntry(
+                    entriesByDate: $entriesByDate,
+                    intervalsByStart: $intervalsByStart,
+                    interval: $occurrence->interval,
+                    timezone: $tz,
+                    entry: ScheduleSandboxEntry::sandbox(
+                        planKey: $virtualPlan->key,
+                        lessonNumber: $lessonIndex + 1,
+                        manual: ($manualStartTimestampToLesson[$occurrence->interval->start->getTimestamp()] ?? null)
+                            === $lessonIndex + 1,
+                    ),
+                );
+            }
+
+            $planSummaries[] = ScheduleSandboxPlan::ok(
+                key: $virtualPlan->key,
+                title: $virtualPlan->title,
+                lessonsCount: $virtualPlan->lessonsCount,
+                dateFrom: $virtualPlan->dateFrom,
+                dateTo: $planned->dateTo(),
+                scheduledLessons: count($planned->occurrences()),
+            );
+        }
+
+        /** @var list<ScheduleSandboxDay> $resultDays */
+        $resultDays = [];
+
+        foreach ($days as $date) {
+            /** @var array<int, array{interval: TimeInterval, entries: list<ScheduleSandboxEntry>}> $slotMap */
+            $slotMap = [];
+
+            foreach ($entriesByDate[$date->value] ?? [] as $timestamp => $entries) {
+                $slotMap[$timestamp] = [
+                    'interval' => $intervalsByStart[$timestamp],
+                    'entries' => $entries,
+                ];
+            }
+
+            $freeSlots = $this->schedulePlanner->slotsFor(
+                date: $date,
+                timezone: $timezone,
+                rules: $virtualRules,
+                planRules: PlanRules::none(),
+                object: new PlanObject(self::VIRTUAL_OBJECT, 1),
+                occupied: $occupiedForView,
+            )->slots();
+
+            foreach ($freeSlots as $freeSlot) {
+                $timestamp = $freeSlot->start->getTimestamp();
+
+                if (!isset($slotMap[$timestamp])) {
+                    $slotMap[$timestamp] = [
+                        'interval' => $freeSlot,
+                        'entries' => [],
+                    ];
+                }
+            }
+
+            ksort($slotMap);
+
+            $slots = [];
+            foreach ($slotMap as $slotData) {
+                $interval = $slotData['interval'];
+                $entries = $slotData['entries'];
+
+                usort(
+                    $entries,
+                    static fn (ScheduleSandboxEntry $a, ScheduleSandboxEntry $b): int =>
+                        ($a->kind === 'background' ? 0 : 1)
+                        <=> ($b->kind === 'background' ? 0 : 1),
+                );
+
+                $slots[] = new ScheduleSandboxSlot(
+                    startLocal: $interval->start->setTimezone($tz)->format('H:i'),
+                    endLocal: $interval->end->setTimezone($tz)->format('H:i'),
+                    start: $interval->start,
+                    end: $interval->end,
+                    entries: $entries,
+                );
+            }
+
+            $resultDays[] = new ScheduleSandboxDay(date: $date, slots: $slots);
+        }
+
+        return new ScheduleSandboxPreview(
+            learnDomainId: $domainId->value,
+            timezone: $timezone->value,
+            dateFrom: $dateFrom,
+            dateTo: $dateTo,
+            backgroundPlanCount: count($realPlans),
+            comments: $comments,
+            plans: $planSummaries,
+            days: $resultDays,
+        );
+    }
+
+    /**
+     * @return list<LocalDate>
+     */
+    private function viewDays(LocalDate $from, LocalDate $to): array
+    {
+        $days = [];
+
+        for ($day = $from; !$day->isAfter($to); $day = $day->addDays(1)) {
+            $days[] = $day;
+
+            if (count($days) > $this->maxDays) {
+                throw new InvalidScheduleConstraint(
+                    'Sandbox period exceeds maximum of ' . $this->maxDays . ' days'
+                );
+            }
+        }
+
+        return $days;
+    }
+
+    /**
+     * @param array<string, array<int, list<ScheduleSandboxEntry>>> $entriesByDate
+     * @param array<int, TimeInterval> $intervalsByStart
+     */
+    private function addEntry(
+        array &$entriesByDate,
+        array &$intervalsByStart,
+        TimeInterval $interval,
+        DateTimeZone $timezone,
+        ScheduleSandboxEntry $entry,
+    ): void {
+        $localDate = $interval->start->setTimezone($timezone)->format('Y-m-d');
+        $timestamp = $interval->start->getTimestamp();
+
+        $entriesByDate[$localDate][$timestamp][] = $entry;
+        $intervalsByStart[$timestamp] = $interval;
+    }
+}
