@@ -19,8 +19,6 @@ use App\Domain\Course\ValueObjects\LessonId;
 use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGap;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 
 /**
  * Курс с уроками в одной теме. Домен — без Laravel, поэтому строим вручную.
@@ -35,7 +33,6 @@ function strategyCourse(array $lessonIds, float $threshold = 0.6, float $multipl
         $lessons[] = CourseLesson::create(
             new LessonId($lessonId),
             $index + 1,
-            TimeGap::zero(),
         );
     }
 
@@ -47,7 +44,6 @@ function strategyCourse(array $lessonIds, float $threshold = 0.6, float $multipl
         locale: new Locale('ru'),
         nextLessonThreshold: new NextLessonThreshold($threshold),
         thresholdMultiplier: new ThresholdMultiplier($multiplier),
-        timeGapMultiplier: TimeGapMultiplier::default(),
         taxId: null,
         themes: [CourseTheme::restore(new CourseThemeId(1), 'Тема', 1, $lessons)],
         updatedAt: null,
@@ -136,10 +132,10 @@ describe('SequentialAdmissionStrategy', function () {
         $strategy = new SequentialAdmissionStrategy();
 
         $theme1 = CourseTheme::restore(new CourseThemeId(1), 'Тема 1', 1, [
-            CourseLesson::create(new LessonId(10), 1, null, TimeGap::zero()),
+            CourseLesson::create(new LessonId(10), 1),
         ]);
         $theme2 = CourseTheme::restore(new CourseThemeId(2), 'Тема 2', 2, [
-            CourseLesson::create(new LessonId(20), 1, null, TimeGap::zero()),
+            CourseLesson::create(new LessonId(20), 1),
         ]);
 
         $course = Course::restore(
@@ -150,7 +146,6 @@ describe('SequentialAdmissionStrategy', function () {
             locale: new Locale('ru'),
             nextLessonThreshold: new NextLessonThreshold(0.6),
             thresholdMultiplier: ThresholdMultiplier::default(),
-            timeGapMultiplier: TimeGapMultiplier::default(),
             taxId: null,
             themes: [$theme1, $theme2],
             updatedAt: null,

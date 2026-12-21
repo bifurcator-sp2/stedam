@@ -52,6 +52,8 @@ function makeStartLearnAction(
         ),
     ]);
 
+    [$domains, $ensurePersonal] = learnDomainDeps($clock);
+
     $action = new StartLearnAction(
         $learns,
         $lessons,
@@ -60,6 +62,8 @@ function makeStartLearnAction(
         $logger,
         $resolver,
         $clock,
+        $domains,
+        $ensurePersonal,
     );
 
     return [$action, $learns, $lessons, $snapshots, $logger, $questionsBuilder];

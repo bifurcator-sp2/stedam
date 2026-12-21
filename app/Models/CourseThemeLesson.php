@@ -8,11 +8,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * Связь "тема курса → урок". Не урок и не прохождение — только привязка
- * с локальными параметрами планирования (order, time_gap).
+ * с локальным порядком (order).
  *
- * Тип урока здесь не хранится: он берётся из самого урока (lessons.type),
- * а time_gap вычисляется при сохранении как lesson_types.time_gap
- * × courses.time_gap_multipler.
+ * Тип урока здесь не хранится: он берётся из самого урока (lessons.type).
  */
 class CourseThemeLesson extends Model
 {
@@ -22,14 +20,12 @@ class CourseThemeLesson extends Model
         'theme_id',
         'lesson_id',
         'order',
-        'time_gap',
     ];
 
     protected $casts = [
         'theme_id' => 'integer',
         'lesson_id' => 'integer',
         'order' => 'integer',
-        'time_gap' => 'integer',
     ];
 
     public function theme(): BelongsTo

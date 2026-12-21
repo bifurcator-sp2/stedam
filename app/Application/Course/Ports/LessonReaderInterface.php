@@ -64,14 +64,6 @@ interface LessonReaderInterface
     public function summariesOf(array $lessonIds): array;
 
     /**
-     * Базовый разрыв типа урока (lesson_types.time_gap, целые часы).
-     *
-     * @param list<string> $codes
-     * @return array<string, int> code => часы; отсутствующий код в ответ не входит
-     */
-    public function timeGapsByTypeCode(array $codes): array;
-
-    /**
      * Ветка таксономии, к которой принадлежит урок (или null).
      * Используется при проверке «курс и его уроки в одной ветке».
      */

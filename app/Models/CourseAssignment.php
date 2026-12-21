@@ -11,6 +11,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * completion и grade — производные, их пишет только Application-слой
  * (пересчёт стратегиями при событии "урок оценён").
+ *
+ * @deprecated Legacy: новая подсистема планирования использует
+ *             plane_schedules_users, записи таблицы course_assignments
+ *             игнорируются (docs/scheduler.md §2.3.6). Модель сохранена до
+ *             этапа 4; API/UI пока работают со старой схемой.
  */
 class CourseAssignment extends Model
 {

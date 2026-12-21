@@ -8,14 +8,13 @@ use App\Application\Course\Ports\LessonReaderInterface;
 use App\Domain\Course\ValueObjects\LessonId as CourseLessonId;
 use App\Models\Lesson;
 use App\Models\LessonTaxonomy;
-use App\Models\LessonType;
 use App\Models\Taxonomy;
 
 /**
  * Адаптер чтения уроков из контекста Lessons.
  *
  * Только чтение и только то, что нужно курсам: существование, сложность,
- * ветка таксономии, тип урока и его базовый разрыв.
+ * ветка таксономии, тип урока и карточка урока.
  *
  * Сложность урока хранится в БД уже в 0..1 (lessons.complexity —
  * double(0..1)), поэтому нормализации нет — в отличие от Learn\Grade (0..100).
@@ -111,21 +110,6 @@ final readonly class LessonReaderAdapter implements LessonReaderInterface
         }
 
         return $result;
-    }
-
-    public function timeGapsByTypeCode(array $codes): array
-    {
-        $codes = array_values(array_unique($codes));
-
-        if ($codes === []) {
-            return [];
-        }
-
-        return LessonType::query()
-            ->whereIn('code', $codes)
-            ->pluck('time_gap', 'code')
-            ->map(static fn ($value): int => (int) $value)
-            ->all();
     }
 
     public function taxonomyIdOf(CourseLessonId $lessonId): ?int

@@ -64,6 +64,37 @@ interface LearnRepositoryInterface
     public function findActiveByUserAndLesson(UserId $userId, LessonId $lessonId): ?Learn;
 
     /**
+     * Активное прохождение в точном контексте плана/домена
+     * (docs/scheduler.md §2.3.5): пара «ученик–урок» разделяется по
+     * (plane_schedule_id, learn_domain_id).
+     *
+     * Для learns из плана передаётся planId; для standalone — planId = null
+     * и домен personal.
+     */
+    /**
+     * Запланированные, но ещё не начатые прохождения конкретного плана
+     * (status = scheduled, started_at IS NULL, не архивные).
+     * Нужны перепланированию (docs/scheduler.md §2.5.5).
+     *
+     * @return list<Learn>
+     */
+    public function listScheduledUnstartedByPlan(int $planeScheduleId): array;
+
+    /**
+     * Есть ли по плану хоть одно начатое прохождение
+     * (in_progress/done/graded). Пока false — план можно сдвигать
+     * (docs/scheduler.md §2.3.2, §2.5.5).
+     */
+    public function hasStartedLearnForPlan(int $planeScheduleId): bool;
+
+    public function findActiveForPlan(
+        UserId $userId,
+        LessonId $lessonId,
+        ?int $planeScheduleId,
+        ?int $learnDomainId,
+    ): ?Learn;
+
+    /**
      * Id прохождения (status = done) по паре user+lesson, которое ещё не
      * оценено: строки learn_grades нет либо её status ≠ graded.
      * null — такого прохождения нет.
@@ -111,6 +142,17 @@ interface LearnRepositoryInterface
      * @return bool true, если строка была удалена
      */
     public function deleteUnstarted(UserId $userId, LessonId $lessonId): bool;
+
+    /**
+     * Физически удалить НЕ начатые прохождения, созданные планом
+     * (docs/scheduler.md §2.3.2: удаление плана).
+     *
+     * Критерий тот же, что у deleteUnstarted: status ∈ {created, scheduled}
+     * и started_at IS NULL. Начатые/завершённые не трогаются.
+     *
+     * @return int число удалённых строк
+     */
+    public function deleteUnstartedByPlan(int $planeScheduleId): int;
 
     /**
      * Ids прохождений в заданном статусе, не архивированных, чья «опорная»

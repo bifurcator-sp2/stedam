@@ -18,6 +18,10 @@ use App\Domain\Course\ValueObjects\NextLessonThreshold;
  *    курс может ужесточить требование типа, но не ослабить.
  *  - Уроки вне курса (lessonId не найден) — не допускаем: это ошибка
  *    вызывающего, а не повод открыть доступ.
+ *
+ * @deprecated Dormant: допуск по порогу временно не учитывается в решениях о
+ *             доступе (см. docs/scheduler.md §2.3.6, §2.8). Стратегия сохранена
+ *             до возвращения порога и в текущих flow доступа не вызывается.
  */
 final readonly class SequentialAdmissionStrategy implements AdmissionStrategyInterface
 {

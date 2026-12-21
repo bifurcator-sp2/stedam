@@ -22,6 +22,8 @@ class Learn extends Model
     protected $fillable = [
         'user_id',
         'lesson_id',
+        'learn_domain_id',
+        'plane_schedule_id',
         'lesson_snapshot',
         'status',
         'status_date',
@@ -37,6 +39,9 @@ class Learn extends Model
 
     protected $casts = [
         'status'          => LearnStatus::class,
+
+        'learn_domain_id' => 'integer',
+        'plane_schedule_id' => 'integer',
 
         // JSONB → array при чтении / обратно при записи.
         'answers'         => 'array',
@@ -59,6 +64,22 @@ class Learn extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Домен, в котором идёт прохождение (nullable у legacy-строк).
+     */
+    public function learnDomain(): BelongsTo
+    {
+        return $this->belongsTo(LearnDomain::class);
+    }
+
+    /**
+     * Учебный план, из которого создано прохождение (null — standalone).
+     */
+    public function planeSchedule(): BelongsTo
+    {
+        return $this->belongsTo(PlaneSchedule::class);
     }
 
     /**

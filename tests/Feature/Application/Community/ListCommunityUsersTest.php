@@ -301,7 +301,6 @@ it('excludes users already assigned to the course when assign_for_course_id is s
         'description' => 'Описание',
         'locale' => 'ru',
         'threshold_multipler' => 1,
-        'time_gap_multipler' => 1,
     ]);
 
     DB::table('course_assignments')->insert([

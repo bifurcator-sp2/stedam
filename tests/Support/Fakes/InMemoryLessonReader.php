@@ -28,9 +28,6 @@ final class InMemoryLessonReader implements LessonReaderInterface
     /** @var array<int, string> lessonId => код типа (lessons.type) */
     private array $typeCodes = [];
 
-    /** @var array<string, int> код типа => lesson_types.time_gap (часы) */
-    private array $typeTimeGaps = [];
-
     /** @var array<int, array{type: string|null, title: string|null, description: string|null, complexity: float|null}> */
     private array $summaries = [];
 
@@ -83,15 +80,11 @@ final class InMemoryLessonReader implements LessonReaderInterface
     }
 
     /**
-     * Задать тип урока и (необязательно) зарегистрировать базовый разрыв типа.
+     * Задать тип урока.
      */
-    public function setType(int $lessonId, string $code, ?int $timeGapHours = null): void
+    public function setType(int $lessonId, string $code): void
     {
         $this->typeCodes[$lessonId] = $code;
-
-        if ($timeGapHours !== null) {
-            $this->typeTimeGaps[$code] = $timeGapHours;
-        }
     }
 
     public function complexityOf(LessonId $lessonId): ?float
@@ -137,19 +130,6 @@ final class InMemoryLessonReader implements LessonReaderInterface
                 'description' => null,
                 'complexity' => $this->complexityOf($lessonId),
             ];
-        }
-
-        return $result;
-    }
-
-    public function timeGapsByTypeCode(array $codes): array
-    {
-        $result = [];
-
-        foreach ($codes as $code) {
-            if (array_key_exists($code, $this->typeTimeGaps)) {
-                $result[$code] = $this->typeTimeGaps[$code];
-            }
         }
 
         return $result;

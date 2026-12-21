@@ -9,7 +9,6 @@ use App\Domain\Course\Exceptions\CourseLessonNotInTheme;
 use App\Domain\Course\Exceptions\InvalidCourseOrder;
 use App\Domain\Course\ValueObjects\CourseThemeId;
 use App\Domain\Course\ValueObjects\LessonId;
-use App\Domain\Course\ValueObjects\TimeGap;
 use LogicException;
 
 /**
@@ -106,13 +105,9 @@ final readonly class CourseTheme
     /**
      * Заменить уроки темы целиком. Порядок — индекс в массиве (1-based).
      *
-     * Уроки без time_gap получают default: расчёт по типу делает Application
-     * до вызова (формула зависит от курса и справочника, домен их не знает).
-     *
      * @param list<LessonId> $lessonIds
-     * @param array<int, TimeGap> $timeGaps lessonId => разрыв
      */
-    public function replaceLessons(array $lessonIds, array $timeGaps = []): self
+    public function replaceLessons(array $lessonIds): self
     {
         $lessons = [];
         $position = 1;
@@ -121,7 +116,6 @@ final readonly class CourseTheme
             $lessons[] = CourseLesson::create(
                 lessonId: $lessonId,
                 order: $position++,
-                timeGap: $timeGaps[$lessonId->value] ?? null,
             );
         }
 
@@ -130,11 +124,8 @@ final readonly class CourseTheme
 
     /**
      * Добавить урок в конец темы.
-     *
-     * time_gap по умолчанию — TimeGap::default(); расчёт по типу урока
-     * выполняет Application-слой (домен справочника lesson_types не знает).
      */
-    public function addLesson(LessonId $lessonId, ?TimeGap $timeGap = null): self
+    public function addLesson(LessonId $lessonId): self
     {
         foreach ($this->lessons as $lesson) {
             if ($lesson->lessonId()->equals($lessonId)) {
@@ -148,7 +139,6 @@ final readonly class CourseTheme
         $lessons[] = CourseLesson::create(
             lessonId: $lessonId,
             order: count($lessons) + 1,
-            timeGap: $timeGap,
         );
 
         return new self($this->id, $this->title, $this->order, $lessons);

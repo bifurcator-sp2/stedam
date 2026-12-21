@@ -51,6 +51,8 @@ final class CourseServiceProvider extends ServiceProvider
 
         $this->bindStrategy(GradeStrategyInterface::class);
         $this->bindStrategy(CompletionStrategyInterface::class);
+        // Dormant: порог допуска временно не учитывается в решениях о доступе
+        // (docs/scheduler.md §2.3.6, §2.8). Биндинг сохранён до возвращения.
         $this->bindStrategy(AdmissionStrategyInterface::class);
     }
 

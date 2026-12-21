@@ -21,8 +21,6 @@ use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGap;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
 use DateTimeImmutable;
 
@@ -41,8 +39,6 @@ use DateTimeImmutable;
  *  - порядок тем и уроков в теме: 1..N без дыр, уникален;
  *  - lesson_id уникален в пределах ВСЕГО курса (не только темы): один урок
  *    не может вистеть в двух темах;
- *  - time_gap урока — производная: тип урока (Lessons) × time_gap_multipler
- *    курса; домен хранит уже посчитанное значение;
  *  - смена locale и tax_id разрешена только пока в курсе нет уроков;
  *  - опубликованный курс (published === true) не редактируется: единственное
  *    допустимое изменение — снятие публикации (`setPublished(false)`);
@@ -64,7 +60,6 @@ final class Course
         private Locale $locale,
         private NextLessonThreshold $nextLessonThreshold,
         private ThresholdMultiplier $thresholdMultiplier,
-        private TimeGapMultiplier $timeGapMultiplier,
         private ?TaxonomyId $taxId,
         private array $themes,
         private ?DateTimeImmutable $updatedAt,
@@ -84,7 +79,6 @@ final class Course
         Locale $locale,
         NextLessonThreshold $nextLessonThreshold,
         ThresholdMultiplier $thresholdMultiplier,
-        TimeGapMultiplier $timeGapMultiplier,
         ?TaxonomyId $taxId = null,
     ): self {
         return new self(
@@ -95,7 +89,6 @@ final class Course
             locale: $locale,
             nextLessonThreshold: $nextLessonThreshold,
             thresholdMultiplier: $thresholdMultiplier,
-            timeGapMultiplier: $timeGapMultiplier,
             taxId: $taxId,
             themes: [],
             updatedAt: null,
@@ -116,7 +109,6 @@ final class Course
         Locale $locale,
         NextLessonThreshold $nextLessonThreshold,
         ThresholdMultiplier $thresholdMultiplier,
-        TimeGapMultiplier $timeGapMultiplier,
         ?TaxonomyId $taxId,
         array $themes,
         ?DateTimeImmutable $updatedAt,
@@ -138,7 +130,6 @@ final class Course
             locale: $locale,
             nextLessonThreshold: $nextLessonThreshold,
             thresholdMultiplier: $thresholdMultiplier,
-            timeGapMultiplier: $timeGapMultiplier,
             taxId: $taxId,
             themes: self::renumberThemes($themes),
             updatedAt: $updatedAt,
@@ -208,11 +199,6 @@ final class Course
         return $this->thresholdMultiplier;
     }
 
-    public function timeGapMultiplier(): TimeGapMultiplier
-    {
-        return $this->timeGapMultiplier;
-    }
-
     public function taxId(): ?TaxonomyId
     {
         return $this->taxId;
@@ -241,7 +227,6 @@ final class Course
             $this->locale,
             $this->nextLessonThreshold,
             $this->thresholdMultiplier,
-            $this->timeGapMultiplier,
             $this->taxId,
             $this->themes,
             $this->updatedAt,
@@ -321,17 +306,6 @@ final class Course
         $this->assertEditable();
 
         return $this->copy(thresholdMultiplier: $multiplier);
-    }
-
-    /**
-     * Множитель паузы между уроками. На состав курса не влияет, но
-     * опубликованный курс не редактируется вовсе.
-     */
-    public function changeTimeGapMultiplier(TimeGapMultiplier $multiplier): self
-    {
-        $this->assertEditable();
-
-        return $this->copy(timeGapMultiplier: $multiplier);
     }
 
     /**
@@ -444,13 +418,13 @@ final class Course
      * Заменить состав курса целиком (шапка курса не трогается).
      *
      * Тело запроса описано в Application: домен получает уже разобранные
-     * заголовки тем и уроки с готовыми time_gap. Порядок темы и уроков —
+     * заголовки тем и списки уроков. Порядок темы и уроков —
      * индекс в массиве (1-based): клиент порядок не считает.
      *
      * Удаление темы — «её нет в списке». Темы и уроки адресуются внешне:
      * тема по своему id, урок — по lesson_id в пределах темы.
      *
-     * @param list<array{title: string, lessonIds: list<LessonId>, timeGaps: array<int, TimeGap>}> $themes
+     * @param list<array{title: string, lessonIds: list<LessonId>}> $themes
      * @param array<int, CourseThemeId|null> $themeIds параллельно $themes:
      *        null — новая тема, иначе — id существующей темы этого курса
      */
@@ -470,7 +444,7 @@ final class Course
             }
 
             $theme = CourseTheme::create($definition['title'], $order)
-                ->replaceLessons($definition['lessonIds'], $definition['timeGaps']);
+                ->replaceLessons($definition['lessonIds']);
 
             $built[] = $themeId === null ? $theme : $theme->withId($themeId);
 
@@ -480,31 +454,6 @@ final class Course
         $this->assertLessonsUnique($built);
 
         return $this->copy(themes: $built);
-    }
-
-    /**
-     * Пересчитать time_gap всех уроков (множитель курса изменился).
-     *
-     * Расчёт — в Application (нужен справочник типов), здесь только
-     * применение готовых значений.
-     *
-     * @param array<int, TimeGap> $timeGaps lessonId => разрыв
-     */
-    public function recalculateTimeGaps(array $timeGaps): self
-    {
-        $themes = [];
-
-        foreach ($this->themes as $theme) {
-            $lessonIds = [];
-
-            foreach ($theme->lessons() as $lesson) {
-                $lessonIds[] = $lesson->lessonId();
-            }
-
-            $themes[] = $theme->replaceLessons($lessonIds, $timeGaps);
-        }
-
-        return $this->copy(themes: $themes);
     }
 
     // === Производные ===
@@ -665,7 +614,6 @@ final class Course
         ?Locale $locale = null,
         ?NextLessonThreshold $nextLessonThreshold = null,
         ?ThresholdMultiplier $thresholdMultiplier = null,
-        ?TimeGapMultiplier $timeGapMultiplier = null,
         ?TaxonomyId $taxId = null,
         bool $taxIdIsSet = false,
         ?array $themes = null,
@@ -681,7 +629,6 @@ final class Course
             $locale ?? $this->locale,
             $nextLessonThreshold ?? $this->nextLessonThreshold,
             $thresholdMultiplier ?? $this->thresholdMultiplier,
-            $timeGapMultiplier ?? $this->timeGapMultiplier,
             $taxIdIsSet ? $taxId : $this->taxId,
             $themes ?? $this->themes,
             $updatedAt ?? $this->updatedAt,

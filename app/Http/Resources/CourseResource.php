@@ -52,7 +52,6 @@ final class CourseResource extends JsonResource
             'description' => $course->description()->value,
             'locale' => $course->locale()->value,
             'threshold_multipler' => $course->thresholdMultiplier()->value,
-            'time_gap_multipler' => $course->timeGapMultiplier()->value,
             'tax_id' => $course->taxId()?->value,
             'published' => $course->isPublished(),
             'updated_at' => $course->updatedAt()?->format(DATE_ATOM),
@@ -92,7 +91,6 @@ final class CourseResource extends JsonResource
             'lesson_id' => $id,
             'id' => $id,
             'order' => $lesson->order(),
-            'time_gap' => $lesson->timeGap()->hours,
             // Код типа урока (lessons.type): class_work, home_work, ...
             'type' => $summary['type'] ?? null,
             'title' => $summary['title'] ?? null,

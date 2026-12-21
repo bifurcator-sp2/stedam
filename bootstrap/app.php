@@ -18,10 +18,28 @@ use App\Domain\Course\Exceptions\InvalidCourseOrder;
 use App\Domain\Course\Exceptions\InvalidCourseTitle;
 use App\Domain\Course\Exceptions\InvalidLocale;
 use App\Domain\Course\Exceptions\InvalidNextLessonThreshold;
-use App\Domain\Course\Exceptions\InvalidTimeGap;
 use App\Domain\Learn\Exceptions\InvalidStatusTransition;
 use App\Domain\Learn\Exceptions\LearnAlreadyGraded;
 use App\Domain\Learn\Exceptions\LearnNotFound;
+use App\Domain\LearningDomains\Exceptions\DomainAccessDenied;
+use App\Domain\LearningDomains\Exceptions\DomainHasPlaneSchedules;
+use App\Domain\LearningDomains\Exceptions\DomainTypeUnavailable;
+use App\Domain\LearningDomains\Exceptions\DuplicateDomain;
+use App\Domain\LearningDomains\Exceptions\InvalidDomainDescription;
+use App\Domain\LearningDomains\Exceptions\InvalidDomainTitle;
+use App\Domain\LearningDomains\Exceptions\InvalidId;
+use App\Domain\LearningDomains\Exceptions\InvalidTimezone;
+use App\Domain\LearningDomains\Exceptions\LearnDomainNotFound;
+use App\Domain\LearningDomains\Exceptions\PersonalDomainNotEditable;
+use App\Domain\Scheduling\Exceptions\InvalidPlan;
+use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
+use App\Domain\Scheduling\Exceptions\InvalidScheduleId;
+use App\Domain\Scheduling\Exceptions\PlaneScheduleNotFound;
+use App\Domain\Scheduling\Exceptions\PlaneScheduleUserNotFound;
+use App\Domain\Scheduling\Exceptions\ScheduleAccessDenied;
+use App\Domain\Scheduling\Exceptions\ScheduleRuleNotFound;
+use App\Domain\Scheduling\Exceptions\ScheduleSlotNotFound;
+use App\Application\Scheduling\Exceptions\LessonNotAvailable;
 use App\Domain\RequestedActions\Exceptions\AlreadyVotedException;
 use App\Domain\RequestedActions\Exceptions\AlreadyStudentOfTeacherException;
 use App\Domain\RequestedActions\Exceptions\ConcurrentModificationException;
@@ -141,13 +159,54 @@ return Application::configure(basePath: dirname(__DIR__))
             InvalidCourseGrade::class => [422, 'invalid_course_grade'],
             InvalidCompletion::class => [422, 'invalid_completion'],
             InvalidNextLessonThreshold::class => [422, 'invalid_next_lesson_threshold'],
-            InvalidTimeGap::class => [422, 'invalid_time_gap'],
             // VO-исключения: голый InvalidArgumentException давал бы 500.
             InvalidLocale::class => [422, 'invalid_locale'],
             InvalidCourseTitle::class => [422, 'invalid_course_title'],
         ];
 
         foreach ($courseErrors as $exceptionClass => [$status, $code]) {
+            $exceptions->render(function (Throwable $e) use ($exceptionClass, $status, $code) {
+                if (! $e instanceof $exceptionClass) {
+                    return null;
+                }
+
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'code' => $code,
+                ], $status);
+            });
+        }
+
+        // Исключения контекстов LearningDomains/Scheduling → HTTP
+        // (docs/scheduler-api-spec.md §0.4). Формат — как у курсов:
+        // {message, code}.
+        $scheduleErrors = [
+            // 403
+            DomainAccessDenied::class => [403, 'learn_domain_access_denied'],
+            ScheduleAccessDenied::class => [403, 'schedule_access_denied'],
+            // 404
+            LearnDomainNotFound::class => [404, 'learn_domain_not_found'],
+            PlaneScheduleNotFound::class => [404, 'plane_schedule_not_found'],
+            PlaneScheduleUserNotFound::class => [404, 'plane_schedule_user_not_found'],
+            ScheduleRuleNotFound::class => [404, 'schedule_rule_not_found'],
+            ScheduleSlotNotFound::class => [404, 'schedule_slot_not_found'],
+            // 409
+            DomainHasPlaneSchedules::class => [409, 'domain_has_plane_schedules'],
+            DuplicateDomain::class => [409, 'duplicate_learn_domain'],
+            // 422
+            DomainTypeUnavailable::class => [422, 'domain_type_unavailable'],
+            PersonalDomainNotEditable::class => [422, 'personal_domain_not_editable'],
+            InvalidDomainTitle::class => [422, 'invalid_learn_domain_title'],
+            InvalidDomainDescription::class => [422, 'invalid_learn_domain_description'],
+            InvalidTimezone::class => [422, 'invalid_timezone'],
+            InvalidId::class => [422, 'invalid_schedule_id'],
+            InvalidPlan::class => [422, 'invalid_plan'],
+            InvalidScheduleConstraint::class => [422, 'invalid_schedule_constraint'],
+            InvalidScheduleId::class => [422, 'invalid_schedule_id'],
+            LessonNotAvailable::class => [422, 'lesson_not_available'],
+        ];
+
+        foreach ($scheduleErrors as $exceptionClass => [$status, $code]) {
             $exceptions->render(function (Throwable $e) use ($exceptionClass, $status, $code) {
                 if (! $e instanceof $exceptionClass) {
                     return null;

@@ -88,6 +88,8 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
 
         $model->user_id         = $learn->userId()->value;
         $model->lesson_id       = $learn->lessonId()->value;
+        $model->learn_domain_id = $learn->learnDomainId();
+        $model->plane_schedule_id = $learn->planeScheduleId();
         $model->lesson_snapshot = $learn->snapshot()?->value;
         $model->status          = $learn->status();
         $model->status_date     = $learn->statusDate();
@@ -296,6 +298,63 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
         return $model === null ? null : $this->toEntity($model);
     }
 
+    public function listScheduledUnstartedByPlan(int $planeScheduleId): array
+    {
+        return LearnModel::query()
+            ->where('plane_schedule_id', $planeScheduleId)
+            ->where('status', LearnStatus::Scheduled->value)
+            ->whereNull('started_at')
+            ->whereNull('archived_at')
+            ->orderBy('schedule_date')
+            ->orderBy('id')
+            ->with(self::GRADE_RELATION)
+            ->get()
+            ->map(fn (LearnModel $model): LearnEntity => $this->toEntity($model))
+            ->all();
+    }
+
+    public function hasStartedLearnForPlan(int $planeScheduleId): bool
+    {
+        return LearnModel::query()
+            ->where('plane_schedule_id', $planeScheduleId)
+            ->whereIn('status', [
+                LearnStatus::InProgress->value,
+                LearnStatus::Done->value,
+                LearnStatus::Graded->value,
+            ])
+            ->exists();
+    }
+
+    public function findActiveForPlan(
+        UserId $userId,
+        LessonId $lessonId,
+        ?int $planeScheduleId,
+        ?int $learnDomainId,
+    ): ?LearnEntity {
+        $query = LearnModel::query()
+            ->where('user_id', $userId->value)
+            ->where('lesson_id', $lessonId->value)
+            ->whereNull('archived_at')
+            ->whereNotIn('status', [LearnStatus::Graded->value]);
+
+        if ($planeScheduleId !== null) {
+            $query->where('plane_schedule_id', $planeScheduleId);
+        } else {
+            $query->whereNull('plane_schedule_id');
+        }
+
+        if ($learnDomainId !== null) {
+            $query->where('learn_domain_id', $learnDomainId);
+        }
+
+        $model = $query
+            ->orderByDesc('id')
+            ->with(self::GRADE_RELATION)
+            ->first();
+
+        return $model === null ? null : $this->toEntity($model);
+    }
+
     public function findIdOfUnfinishedLearn(UserId $userId, LessonId $lessonId): ?LearnId
     {
         $learnId = LearnModel::query()
@@ -336,6 +395,16 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
      * ученик мог нажать «Пройти», и мы бы стёрли начатую работу вместе
      * с ответами. started_at IS NULL — главная защита.
      */
+    public function deleteUnstartedByPlan(int $planeScheduleId): int
+    {
+        return LearnModel::query()
+            ->where('plane_schedule_id', $planeScheduleId)
+            ->whereIn('status', [LearnStatus::Created->value, LearnStatus::Scheduled->value])
+            ->whereNull('started_at')
+            ->whereNull('archived_at')
+            ->delete();
+    }
+
     public function deleteUnstarted(UserId $userId, LessonId $lessonId): bool
     {
         $deleted = LearnModel::query()
@@ -438,6 +507,12 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
                 ? $this->toImmutable($model->started_at)
                 : null,
             questions: LearnQuestions::fromArray($model->questions ?? []),
+            learnDomainId: $model->learn_domain_id !== null
+                ? (int) $model->learn_domain_id
+                : null,
+            planeScheduleId: $model->plane_schedule_id !== null
+                ? (int) $model->plane_schedule_id
+                : null,
         );
     }
 

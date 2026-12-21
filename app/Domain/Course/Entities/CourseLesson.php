@@ -6,13 +6,12 @@ namespace App\Domain\Course\Entities;
 
 use App\Domain\Course\Exceptions\InvalidCourseOrder;
 use App\Domain\Course\ValueObjects\LessonId;
-use App\Domain\Course\ValueObjects\TimeGap;
 
 /**
  * Урок внутри темы курса (аналог course_theme_lessons).
  *
  * Не путать с доменным Lesson из контекста Lessons: здесь только связь
- * (урок + порядок + разрыв). Контент и тип урока живут в Lessons,
+ * (урок + порядок). Контент и тип урока живут в Lessons,
  * прохождение — в Learn.
  *
  * Иммутабельна на уровне агрегата: изменения проходят через методы Course
@@ -23,7 +22,6 @@ final readonly class CourseLesson
     public function __construct(
         private LessonId $lessonId,
         private int $order,
-        private TimeGap $timeGap,
     ) {
         if ($order <= 0) {
             throw InvalidCourseOrder::nonPositive($order);
@@ -33,12 +31,10 @@ final readonly class CourseLesson
     public static function create(
         LessonId $lessonId,
         int $order,
-        ?TimeGap $timeGap = null,
     ): self {
         return new self(
             lessonId: $lessonId,
             order: $order,
-            timeGap: $timeGap ?? TimeGap::default(),
         );
     }
 
@@ -52,19 +48,9 @@ final readonly class CourseLesson
         return $this->order;
     }
 
-    public function timeGap(): TimeGap
-    {
-        return $this->timeGap;
-    }
-
     public function withOrder(int $order): self
     {
-        return new self($this->lessonId, $order, $this->timeGap);
-    }
-
-    public function withTimeGap(TimeGap $timeGap): self
-    {
-        return new self($this->lessonId, $this->order, $timeGap);
+        return new self($this->lessonId, $order);
     }
 
     public function equals(self $other): bool

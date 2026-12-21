@@ -104,6 +104,26 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         return false;
     }
 
+    public function deleteUnstartedByPlan(int $planeScheduleId): int
+    {
+        $deleted = 0;
+
+        foreach ($this->items as $id => $learn) {
+            $isUnstarted = in_array(
+                $learn->status(),
+                [\App\Domain\Learn\Enums\LearnStatus::Created, \App\Domain\Learn\Enums\LearnStatus::Scheduled],
+                true,
+            ) && $learn->startedAt() === null && !$learn->isArchived();
+
+            if ($learn->planeScheduleId() === $planeScheduleId && $isUnstarted) {
+                unset($this->items[$id]);
+                $deleted++;
+            }
+        }
+
+        return $deleted;
+    }
+
     public function findActiveByUserAndLesson(UserId $userId, LessonId $lessonId): ?Learn
     {
         foreach ($this->items as $learn) {
@@ -111,6 +131,64 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
                 && $learn->lessonId()->value === $lessonId->value
                 && !$learn->status()->isTerminal()
                 && !$learn->isArchived() // §14.8: архивное — не «активное»
+            ) {
+                return $learn;
+            }
+        }
+
+        return null;
+    }
+
+    public function listScheduledUnstartedByPlan(int $planeScheduleId): array
+    {
+        $learns = array_values(array_filter(
+            $this->items,
+            static fn (Learn $learn): bool => $learn->planeScheduleId() === $planeScheduleId
+                && $learn->status() === \App\Domain\Learn\Enums\LearnStatus::Scheduled
+                && $learn->startedAt() === null
+                && !$learn->isArchived(),
+        ));
+
+        usort($learns, static fn (Learn $a, Learn $b): int =>
+            $a->scheduleDate()?->value->getTimestamp() <=> $b->scheduleDate()?->value->getTimestamp()
+            ?: $a->id()?->value <=> $b->id()?->value
+        );
+
+        return $learns;
+    }
+
+    public function hasStartedLearnForPlan(int $planeScheduleId): bool
+    {
+        foreach ($this->items as $learn) {
+            if ($learn->planeScheduleId() !== $planeScheduleId) {
+                continue;
+            }
+
+            if (in_array($learn->status(), [
+                \App\Domain\Learn\Enums\LearnStatus::InProgress,
+                \App\Domain\Learn\Enums\LearnStatus::Done,
+                \App\Domain\Learn\Enums\LearnStatus::Graded,
+            ], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function findActiveForPlan(
+        UserId $userId,
+        LessonId $lessonId,
+        ?int $planeScheduleId,
+        ?int $learnDomainId,
+    ): ?Learn {
+        foreach ($this->items as $learn) {
+            if ($learn->userId()->equals($userId)
+                && $learn->lessonId()->value === $lessonId->value
+                && $learn->planeScheduleId() === $planeScheduleId
+                && ($learnDomainId === null || $learn->learnDomainId() === $learnDomainId)
+                && !$learn->status()->isTerminal()
+                && !$learn->isArchived()
             ) {
                 return $learn;
             }

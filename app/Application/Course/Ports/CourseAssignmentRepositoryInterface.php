@@ -12,6 +12,11 @@ use App\Domain\Course\ValueObjects\UserId;
 
 /**
  * Репозиторий агрегата CourseAssignment.
+ *
+ * @deprecated Legacy: новая подсистема планирования использует
+ *             plane_schedules_users, записи таблицы course_assignments
+ *             игнорируются (docs/scheduler.md §2.3.6). Порт сохранён до
+ *             этапа 4; API/UI пока работают со старой схемой.
  */
 interface CourseAssignmentRepositoryInterface
 {

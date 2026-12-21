@@ -19,6 +19,11 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Eloquent-репозиторий назначений курса.
+ *
+ * @deprecated Legacy: новая подсистема планирования использует
+ *             plane_schedules_users, записи таблицы course_assignments
+ *             игнорируются (docs/scheduler.md §2.3.6). Репозиторий сохранён до
+ *             этапа 4; API/UI пока работают со старой схемой.
  */
 final readonly class EloquentCourseAssignmentRepository implements CourseAssignmentRepositoryInterface
 {

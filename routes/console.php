@@ -32,6 +32,14 @@ Schedule::command('learn:make-grades')
     ->withoutOverlapping()
     ->onOneServer();
 
+// Ежедневное планирование learns: раз в 2 часа. Команда отбирает домены,
+// у которых локальный день уже наступил, а scheduled_date отстаёт, и ставит
+// PlanDomainDayJob по каждому такому домену (docs/scheduler.md §2.5.4).
+Schedule::command('learn-domains:plan-day')
+    ->everyTwoHours()
+    ->withoutOverlapping()
+    ->onOneServer();
+
 // Системная архивация устаревших прохождений — раз в сутки в 05:00.
 // Критерии — в config/learn.php (переопределяются через .env).
 Schedule::command('learn:archive')

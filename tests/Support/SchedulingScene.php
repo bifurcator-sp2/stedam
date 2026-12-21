@@ -1,0 +1,421 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support;
+
+use App\Application\Course\Strategies\AverageLessonGradesStrategy;
+use App\Application\Course\Strategies\LessonCountCompletionStrategy;
+use App\Application\LearningDomains\Actions\EnsurePersonalDomainAction;
+use App\Application\Scheduling\Actions\ChangePlanRulesAction;
+use App\Application\Scheduling\Actions\DeletePlaneScheduleAction;
+use App\Application\Scheduling\Actions\RecalculatePlanProgressAction;
+use App\Application\Scheduling\Actions\CreatePlaneScheduleAction;
+use App\Application\Scheduling\Actions\CreateStandaloneLearnAction;
+use App\Application\Scheduling\Actions\DetectScheduleConflictsAction;
+use App\Application\Scheduling\Actions\EnrollStudentAction;
+use App\Application\Scheduling\Actions\PlanDomainDayAction;
+use App\Application\Scheduling\Actions\RemoveStudentAction;
+use App\Application\Scheduling\Actions\SelfEnrollCourseAction;
+use App\Application\Scheduling\Actions\ShiftPlaneStartAction;
+use App\Application\Scheduling\Actions\UpdateScheduleRuleAction;
+use App\Application\Scheduling\Queries\GetPlanProgressQuery;
+use App\Application\Scheduling\Queries\GetScheduleMatrixQuery;
+use App\Application\Scheduling\Queries\GetScheduleSandboxPreviewQuery;
+use App\Application\Scheduling\Queries\GetScheduleSlotExplanationQuery;
+use App\Application\Scheduling\Services\DomainRescheduler;
+use App\Application\Scheduling\Services\DomainScheduleCalculator;
+use App\Application\Scheduling\Services\ScheduleConflictMonitor;
+use App\Application\Scheduling\Services\PlanProgressRecalculator;
+use App\Application\Scheduling\Services\ScheduleNotifier;
+use App\Application\Scheduling\Services\ScheduleOccurrenceCollector;
+use App\Application\Scheduling\Services\StudentEnrollmentService;
+use App\Domain\LearningDomains\Entities\LearnDomain;
+use App\Domain\LearningDomains\Enums\DomainType;
+use App\Domain\LearningDomains\ValueObjects\DomainTitle;
+use App\Domain\LearningDomains\ValueObjects\LearnDomainId;
+use App\Domain\LearningDomains\ValueObjects\Timezone;
+use App\Domain\LearningDomains\ValueObjects\UserId;
+use App\Domain\Scheduling\Services\CoursePlanner;
+use App\Domain\Scheduling\Services\ScheduleConflictDetector;
+use App\Domain\Scheduling\Services\SchedulePlanner;
+use App\Domain\Scheduling\Services\WorkingCalendar;
+use DateTimeImmutable;
+use DateTimeZone;
+use Tests\Support\Fakes\FakeCourseCatalog;
+use Tests\Support\Fakes\FakeDomainAccessPort;
+use Tests\Support\Fakes\FakeLearnProgressPort;
+use Tests\Support\Fakes\FakeLearnSchedulePort;
+use Tests\Support\Fakes\FakeLessonRepository;
+use Tests\Support\Fakes\FakeScheduleNotificationPort;
+use Tests\Support\Fakes\FakeTransactionManager;
+use Tests\Support\Fakes\InMemoryLearnDomainRepository;
+use Tests\Support\Fakes\InMemoryPlaneScheduleRepository;
+use Tests\Support\Fakes\InMemoryPlaneScheduleUserRepository;
+
+/**
+ * Сценарий тестов Application-слоя Scheduling: всё in-memory, без БД.
+ */
+final class SchedulingScene
+{
+    public FakeTransactionManager $transaction;
+
+    public InMemoryLearnDomainRepository $domains;
+
+    public FakeDomainAccessPort $access;
+
+    public InMemoryPlaneScheduleRepository $plans;
+
+    public InMemoryPlaneScheduleUserRepository $enrollments;
+
+    public FakeCourseCatalog $catalog;
+
+    public FakeLearnSchedulePort $learns;
+
+    public FakeLearnProgressPort $learnProgress;
+
+    public FakeLessonRepository $lessons;
+
+    public FakeScheduleNotificationPort $notifications;
+
+    public FrozenClock $clock;
+
+    public WorkingCalendar $calendar;
+
+    public SchedulePlanner $schedulePlanner;
+
+    public CoursePlanner $coursePlanner;
+
+    public DomainScheduleCalculator $calculator;
+
+    public StudentEnrollmentService $enrollmentService;
+
+    public DomainRescheduler $rescheduler;
+
+    public ScheduleNotifier $notifier;
+
+    public ScheduleConflictDetector $conflictDetector;
+
+    public ScheduleOccurrenceCollector $occurrences;
+
+    public DetectScheduleConflictsAction $detect;
+
+    public ScheduleConflictMonitor $conflicts;
+
+    public PlanProgressRecalculator $progressCalculator;
+
+    public EnsurePersonalDomainAction $ensurePersonal;
+
+    public function __construct()
+    {
+        $this->transaction = new FakeTransactionManager();
+        $this->domains = new InMemoryLearnDomainRepository();
+        $this->access = new FakeDomainAccessPort();
+        $this->plans = new InMemoryPlaneScheduleRepository();
+        $this->enrollments = new InMemoryPlaneScheduleUserRepository();
+        $this->catalog = new FakeCourseCatalog();
+        $this->learns = new FakeLearnSchedulePort();
+        $this->learnProgress = new FakeLearnProgressPort();
+        $this->lessons = new FakeLessonRepository();
+        $this->notifications = new FakeScheduleNotificationPort();
+        $this->clock = new FrozenClock(new DateTimeImmutable('2026-12-17 10:00:00 UTC'));
+
+        $this->calendar = WorkingCalendar::default();
+        $this->schedulePlanner = new SchedulePlanner($this->calendar);
+        $this->coursePlanner = new CoursePlanner($this->schedulePlanner);
+        $this->calculator = new DomainScheduleCalculator(
+            $this->plans,
+            $this->catalog,
+            $this->coursePlanner,
+        );
+
+        $this->rescheduler = new DomainRescheduler(
+            $this->plans,
+            $this->calculator,
+            $this->learns,
+            $this->clock,
+        );
+        $this->notifier = new ScheduleNotifier(
+            $this->enrollments,
+            $this->access,
+            $this->notifications,
+        );
+        $this->conflictDetector = new ScheduleConflictDetector();
+        $this->occurrences = new ScheduleOccurrenceCollector(
+            $this->domains,
+            $this->calculator,
+        );
+        $this->progressCalculator = new PlanProgressRecalculator(
+            $this->plans,
+            $this->enrollments,
+            $this->catalog,
+            $this->learnProgress,
+            new LessonCountCompletionStrategy(),
+            new AverageLessonGradesStrategy(),
+        );
+
+        $this->detect = new DetectScheduleConflictsAction(
+            $this->plans,
+            $this->enrollments,
+            $this->domains,
+            $this->occurrences,
+            $this->conflictDetector,
+        );
+        $this->conflicts = new ScheduleConflictMonitor(
+            $this->detect,
+            $this->plans,
+            $this->enrollments,
+            $this->domains,
+            $this->access,
+            $this->notifier,
+        );
+
+        $this->ensurePersonal = new EnsurePersonalDomainAction(
+            $this->domains,
+            $this->transaction,
+            $this->clock,
+        );
+
+        $this->enrollmentService = new StudentEnrollmentService(
+            $this->enrollments,
+            $this->learns,
+            $this->calculator,
+            $this->domains,
+            $this->clock,
+        );
+    }
+
+    public function addPersonalDomain(
+        int $ownerId,
+        string $title = 'Личное обучение',
+        string $timezone = 'Europe/Moscow',
+    ): LearnDomain {
+        $domain = $this->domains->add(LearnDomain::createPersonal(
+            new UserId($ownerId),
+            new DomainTitle($title),
+            new Timezone($timezone),
+            $this->clock->now(),
+        ));
+
+
+        return $domain;
+    }
+
+    public function addTeacherDomain(
+        int $ownerId,
+        string $title = 'Групповые занятия',
+        string $timezone = 'Europe/Moscow',
+    ): LearnDomain {
+        $domain = $this->domains->add(LearnDomain::createTeacherGroup(
+            new UserId($ownerId),
+            new DomainTitle($title),
+            new Timezone($timezone),
+            $this->clock->now(),
+        ));
+
+
+        return $domain;
+    }
+
+    /**
+     * @param list<int> $lessonIds
+     */
+    public function addCourse(int $courseId, array $lessonIds, bool $published = true): void
+    {
+        $this->catalog->addCourse($courseId, $lessonIds, $published);
+    }
+
+    public function moscow(string $dateTime): DateTimeImmutable
+    {
+        return new DateTimeImmutable($dateTime, new DateTimeZone('Europe/Moscow'));
+    }
+
+    public function createPlanAction(): CreatePlaneScheduleAction
+    {
+        return new CreatePlaneScheduleAction(
+            $this->domains,
+            $this->plans,
+            $this->catalog,
+            $this->access,
+            $this->calculator,
+            $this->rescheduler,
+            $this->enrollmentService,
+            $this->conflicts,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function selfEnrollAction(): SelfEnrollCourseAction
+    {
+        return new SelfEnrollCourseAction(
+            $this->domains,
+            $this->ensurePersonal,
+            $this->createPlanAction(),
+        );
+    }
+
+    public function enrollAction(): EnrollStudentAction
+    {
+        return new EnrollStudentAction(
+            $this->plans,
+            $this->domains,
+            $this->access,
+            $this->enrollmentService,
+            $this->conflicts,
+            $this->transaction,
+        );
+    }
+
+    public function standaloneAction(): CreateStandaloneLearnAction
+    {
+        return new CreateStandaloneLearnAction(
+            $this->domains,
+            $this->ensurePersonal,
+            $this->learns,
+            $this->lessons,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function planDayAction(): PlanDomainDayAction
+    {
+        return new PlanDomainDayAction(
+            $this->domains,
+            $this->plans,
+            $this->enrollments,
+            $this->calculator,
+            $this->learns,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function shiftAction(): ShiftPlaneStartAction
+    {
+        return new ShiftPlaneStartAction(
+            $this->plans,
+            $this->domains,
+            $this->access,
+            $this->calculator,
+            $this->rescheduler,
+            $this->learns,
+            $this->notifier,
+            $this->conflicts,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function changeRulesAction(): ChangePlanRulesAction
+    {
+        return new ChangePlanRulesAction(
+            $this->plans,
+            $this->domains,
+            $this->access,
+            $this->calculator,
+            $this->rescheduler,
+            $this->notifier,
+            $this->conflicts,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function updateRuleAction(): UpdateScheduleRuleAction
+    {
+        return new UpdateScheduleRuleAction(
+            $this->domains,
+            $this->plans,
+            $this->access,
+            $this->rescheduler,
+            $this->notifier,
+            $this->conflicts,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function deletePlanAction(): DeletePlaneScheduleAction
+    {
+        return new DeletePlaneScheduleAction(
+            $this->plans,
+            $this->domains,
+            $this->access,
+            $this->learns,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function recalculateProgressAction(): RecalculatePlanProgressAction
+    {
+        return new RecalculatePlanProgressAction(
+            $this->progressCalculator,
+            $this->enrollments,
+            $this->clock,
+        );
+    }
+
+    public function progressQuery(): GetPlanProgressQuery
+    {
+        return new GetPlanProgressQuery($this->recalculateProgressAction());
+    }
+
+    public function removeStudentAction(): RemoveStudentAction
+    {
+        return new RemoveStudentAction(
+            $this->plans,
+            $this->domains,
+            $this->enrollments,
+            $this->access,
+            $this->learns,
+            $this->transaction,
+            $this->clock,
+        );
+    }
+
+    public function detectAction(): DetectScheduleConflictsAction
+    {
+        return $this->detect;
+    }
+
+    public function matrixQuery(): GetScheduleMatrixQuery
+    {
+        return new GetScheduleMatrixQuery(
+            $this->domains,
+            $this->plans,
+            $this->enrollments,
+            $this->calculator,
+        );
+    }
+
+    public function sandboxPreviewQuery(int $horizonDays = 730): GetScheduleSandboxPreviewQuery
+    {
+        return new GetScheduleSandboxPreviewQuery(
+            $this->plans,
+            $this->catalog,
+            $this->calculator,
+            $this->coursePlanner,
+            $this->schedulePlanner,
+            $horizonDays,
+        );
+    }
+
+    public function slotExplanationQuery(): GetScheduleSlotExplanationQuery
+    {
+        return new GetScheduleSlotExplanationQuery($this->sandboxPreviewQuery());
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function learnLessonIds(): array
+    {
+        return array_map(
+            static fn ($learn): int => $learn->lessonId()->value,
+            $this->learns->all(),
+        );
+    }
+}

@@ -20,6 +20,11 @@ use DateTimeImmutable;
  *
  * completion и grade — производные: их пишет только Application-слой
  * (CourseGradeRecalculator), но инвариант «значение в [0..1]» держит VO.
+ *
+ * @deprecated Legacy: новая подсистема планирования использует
+ *             plane_schedules_users, записи таблицы course_assignments
+ *             игнорируются (docs/scheduler.md §2.3.6). Агрегат сохранён до
+ *             этапа 4; API/UI пока работают со старой схемой.
  */
 final readonly class CourseAssignment
 {

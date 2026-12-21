@@ -18,6 +18,10 @@ use App\Domain\Course\ValueObjects\NextLessonThreshold;
  * Стратегия умеет либо только ответить «какой порог», либо полностью
  * решить «допущен ли» — реализация решает, что ей проще. Допуск для
  * ученика считает AdmissionChecker в Application (он ходит в Learn-порт).
+ *
+ * @deprecated Dormant: порог допуска временно не учитывается в решениях о
+ *             доступе (см. docs/scheduler.md §2.3.6, §2.8). Контракт сохранён
+ *             до возвращения порога; текущие flow доступа его не используют.
  */
 interface AdmissionStrategyInterface
 {

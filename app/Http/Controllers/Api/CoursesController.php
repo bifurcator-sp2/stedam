@@ -27,7 +27,6 @@ use App\Domain\Course\ValueObjects\CourseTitle;
 use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
 use App\Http\Resources\CourseResource;
 use App\Infrastructure\Course\Context\EloquentCourseContextResolver;
@@ -165,8 +164,6 @@ final readonly class CoursesController
             'locale' => ['required', 'string', 'max:8', 'regex:/^[a-z]{2}(-[A-Z]{2})?$/'],
             // Множитель базового порога типа урока: строго положительное число.
             'threshold_multipler' => ['required', 'numeric', 'gt:0'],
-            // Множитель паузы между уроками: 0.0..100.0 (0 — без паузы).
-            'time_gap_multipler' => ['required', 'numeric', 'min:0', 'max:100'],
             'tax_id' => ['nullable', 'integer'],
             // null = системный курс (только admin); отсутствие ключа = себе.
             'user_id' => ['nullable', 'integer'],
@@ -187,12 +184,11 @@ final readonly class CoursesController
             description: new CourseDescription($validated['description']),
             locale: new Locale($validated['locale']),
             thresholdMultiplier: new ThresholdMultiplier((float) $validated['threshold_multipler']),
-            timeGapMultiplier: new TimeGapMultiplier((float) $validated['time_gap_multipler']),
             taxId: isset($validated['tax_id']) ? new TaxonomyId((int) $validated['tax_id']) : null,
         );
 
-        // JSON_PRESERVE_ZERO_FRACTION: коэффициенты (0.0, 100.0) должны
-        // оставаться float в JSON, а не превращаться в int.
+        // JSON_PRESERVE_ZERO_FRACTION: дробные значения должны оставаться
+        // float в JSON, а не превращаться в int.
         return response()->json($this->courseResource($course), 201, [], JSON_PRESERVE_ZERO_FRACTION);
     }
 
@@ -203,7 +199,6 @@ final readonly class CoursesController
             'description' => ['sometimes', 'string', 'min:1', 'max:5000'],
             'locale' => ['sometimes', 'string', 'max:8', 'regex:/^[a-z]{2}(-[A-Z]{2})?$/'],
             'threshold_multipler' => ['sometimes', 'numeric', 'gt:0'],
-            'time_gap_multipler' => ['sometimes', 'numeric', 'min:0', 'max:100'],
             'tax_id' => ['sometimes', 'nullable', 'integer'],
             // Опубликованный курс правится только снятием публикации.
             'published' => ['sometimes', 'boolean'],
@@ -213,10 +208,6 @@ final readonly class CoursesController
             'themes.*.title' => ['required', 'string', 'min:1', 'max:255'],
             'themes.*.lessons' => ['sometimes', 'array'],
             'themes.*.lessons.*' => ['integer'],
-            // Необязательный клиентский time_gap на случай, если тип урока
-            // не найден в справочнике: уроки адресуются id.
-            'themes.*.time_gaps' => ['sometimes', 'array'],
-            'themes.*.time_gaps.*' => ['integer', 'min:0'],
         ]);
 
         $course = $action->execute(
@@ -230,9 +221,6 @@ final readonly class CoursesController
             thresholdMultiplier: isset($validated['threshold_multipler'])
                 ? new ThresholdMultiplier((float) $validated['threshold_multipler'])
                 : null,
-            timeGapMultiplier: isset($validated['time_gap_multipler'])
-                ? new TimeGapMultiplier((float) $validated['time_gap_multipler'])
-                : null,
             taxId: isset($validated['tax_id']) ? new TaxonomyId((int) $validated['tax_id']) : null,
             // Передали ключ (даже null) — значит, хотим сменить таксономию.
             changeTaxonomy: $request->has('tax_id'),
@@ -245,7 +233,6 @@ final readonly class CoursesController
                         'id' => $theme['id'] ?? null,
                         'title' => $theme['title'],
                         'lessons' => $theme['lessons'] ?? [],
-                        'time_gaps' => $theme['time_gaps'] ?? [],
                     ],
                     $validated['themes'],
                 )

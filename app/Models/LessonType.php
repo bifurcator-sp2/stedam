@@ -11,10 +11,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * Тонкая модель: доменных правил здесь нет. Порог допуска к следующему уроку
  * (`next_lesson_threshold`) — доля 0..1, живёт в БД и редактируется через
- * справочник, а не в коде.
+ * справочник, а не в коде. В срезе S0 порог сохранён, но временно не
+ * участвует в решениях о доступе (docs/scheduler.md §2.3.6, §2.8).
  *
- * Курсы используют тип только для вычисления порога (см. CourseLesson),
- * интерпретация типа (домашка под уроком, контрольная в конце) — задача UI.
+ * Интерпретация типа (домашка под уроком, контрольная в конце) — задача UI.
  */
 class LessonType extends Model
 {
@@ -25,13 +25,11 @@ class LessonType extends Model
         'next_lesson_threshold',
         'color',
         'sort',
-        'time_gap',
     ];
 
     protected $casts = [
         'next_lesson_threshold' => 'float',
         'sort' => 'integer',
-        'time_gap' => 'integer',
     ];
 
     public function translations(): HasMany

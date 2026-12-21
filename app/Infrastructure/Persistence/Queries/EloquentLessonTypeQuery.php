@@ -59,7 +59,6 @@ final class EloquentLessonTypeQuery implements LessonTypeQueryInterface
             color: $type->color,
             sort: (int) $type->sort,
             nextLessonThreshold: (float) $type->next_lesson_threshold,
-            timeGap: (int) $type->time_gap,
         );
     }
 

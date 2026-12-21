@@ -83,13 +83,12 @@
 | `CourseId` | VO | id курса (> 0) |
 | `CourseTheme` | сущность внутри агрегата | Тема курса — контейнер уроков |
 | `CourseThemeId` | VO | id темы (> 0) |
-| `CourseLesson` | сущность внутри агрегата | Связь «тема → урок» с `order` и `time_gap` |
+| `CourseLesson` | сущность внутри агрегата | Связь «тема → урок» с `order` |
 | `CourseAssignment` | агрегат | Назначение курса ученику |
 | `CourseAssignmentId` | VO | id назначения (> 0) |
 | `CourseGrade` | VO | Оценка курса `[0.0, 1.0]` — степень усвоения |
 | `CourseCompletion` | VO | Пройденность `[0.0, 1.0]` |
 | `NextLessonThreshold` | VO | Порог открытия следующего урока `(0.0, 1.0]` |
-| `TimeGap` | VO | Разрыв в часах между уроками `≥ 0` |
 | `CourseTitle` | VO | Непустой заголовок (≤ 255) |
 | `CourseDescription` | VO | Описание (`''` допустимо, ≤ 5000) |
 | `Locale` | VO | Языковая версия (`ru`, `en`, …) |
@@ -159,8 +158,7 @@
 - прямом изменении шапки (`rename`, `changeDescription`, `changeLocale`,
   `changeThreshold`, `moveToTaxonomy`);
 - изменении состава тем (добавить/удалить/переупорядочить);
-- изменении состава уроков темы и их порядка;
-- изменении `time_gap` / типа связи.
+- изменении состава уроков темы и их порядка.
 
 Правило формулируется в домене: **любая мутация агрегата выставляет
 `updatedAt := now`** (публикация и снятие публикации — тоже).
@@ -205,8 +203,7 @@
   Запрещены все мутации содержимого: шапка (`rename`, `changeDescription`,
   `changeLocale`, `changeNextLessonThreshold`, `changeThresholdMultiplier`,
   `moveToTaxonomy`) и состав (`addTheme`, `renameTheme`, `removeTheme`,
-  `moveTheme`, `replaceThemes`, `recalculateTimeGaps`, `changeLessonType`,
-  `changeLessonTimeGap`). Нарушение — `CourseIsPublishedEdit` → HTTP 422
+  `moveTheme`, `replaceThemes`). Нарушение — `CourseIsPublishedEdit` → HTTP 422
   → ничего не сохраняется.
 - Единственное допустимое изменение — `setPublished(false)`: снятие публикации.
   Опубликованный курс приходит в него «как есть», поэтому снятие публикации
@@ -245,12 +242,11 @@
 |------|-----|------------|
 | `lessonId` | `LessonId` | `> 0` |
 | `order` | `int` | `≥ 1`, уникален внутри темы |
-| `timeGap` | `TimeGap` | `≥ 0` часов, по умолчанию из `config('course.lessons.time_gap', 2)` |
 
-Фабрика: `CourseLesson::create(LessonId, int $order, ?TimeGap)`.
+Фабрика: `CourseLesson::create(LessonId, int $order)`.
 
 Связь **не** хранит заголовок, описание, сложность и тип урока — только
-ссылку и локальные параметры планирования. Тип урока принадлежит самому
+ссылку и локальный порядок. Тип урока принадлежит самому
 уроку (`lessons.type`) и читается через порт `LessonReaderInterface` (§12.5).
 В HTTP-ответе карточка урока (`type`, `title`, `description`, `complexity`)
 собирается read-проекцией при сериализации (`docs/course-api-spec.md` §1.1),
@@ -271,7 +267,6 @@
 | `removeTheme(CourseThemeId)` | удалить тему вместе с её уроками-связями |
 | `moveTheme(CourseThemeId, int $toPosition)` | переставить тему (1-based) |
 | `replaceThemes(list<themes>, list<CourseThemeId|null>)` | заменить состав целиком (единственный путь правки уроков) |
-| `recalculateTimeGaps(array<int, TimeGap>)` | пересчитать `time_gap` всех уроков |
 
 Правила:
 
@@ -288,7 +283,7 @@
 `position` от 1.
 
 `Course::flatLessons(): list<FlatLesson>`, где
-`FlatLesson{ position, themeId, themeOrder, lessonId, lessonOrder, timeGap }`.
+`FlatLesson{ position, themeId, themeOrder, lessonId, lessonOrder }`.
 Тип урока в плоском порядке не нужен: он читается у самого урока
 (`lessons.type`) через `LessonReaderInterface` (§12.5).
 
@@ -438,6 +433,13 @@ interface AdmissionStrategyInterface
 
 ## 8. Допуск к прохождению урока
 
+> **Статус в срезе S0.** Порог допуска сохранён в коде и БД, но временно не
+> участвует в решениях о доступе: `AdmissionChecker`,
+> `AdmissionStrategyInterface`, `SequentialAdmissionStrategy` помечены
+> dormant/deprecated, текущие flow доступа их не вызывают
+> (`docs/scheduler.md` §2.3.6, §2.8). Описание ниже — сохранённое/целевое
+> поведение порога; актуальное планирование — в `docs/scheduler.md`.
+
 ### 8.1. Правило
 
 Ученик может начать прохождение урока `L` в курсе `C`, если:
@@ -512,58 +514,14 @@ final readonly class CourseAccessRule
 
 ---
 
-## 9. Автоматический шедулинг
+## 9. Планирование и шедулинг
 
-> Реализация — слушатель события «урок оценён» (§12.1).
-
-Алгоритм:
-
-1. Ловим `LearnStatusChanged` с `status = graded`.
-2. Находим назначение по `(studentId = learn.userId, course)` через связь
-   «курс → урок»; если урок не входит ни в один курс — выход.
-3. В плоском порядке ищем урок `L_next`, следующий за оцененным.
-4. Если `L_next` нет — курс завершён; пересчитываем `grade`/`completion`.
-5. Если `L_next` есть:
-   - `schedule_date(L_next) := schedule_date(оценённого) + time_gap(L_next)`,
-     где `time_gap` берётся из связи `L_next`;
-   - `L_next` в `scheduled` → `reschedule`; в `created` → `scheduleAt`;
-   - `in_progress`/`done`/`graded` — ничего не делаем (не откатываем).
-6. Пересчитываем `grade` и `completion` назначения (§7).
-
-**Первый урок курса не шедулится этим механизмом.** При назначении курса
-со стороны курса прохождений и дат больше не создаётся (§6.4).
-
-`time_gap` применяется к планируемому уроку: берётся из связи `L_next`
-(«время до него»). Для перехода **между темами** — `time_gap` первого урока
-следующей темы.
-
-### 9.1. Оговорка о базе для `schedule_date` (статус `created`)
-
-**Проблема:** в Learn `created` — статус **без даты**, VO `ScheduleDate` не
-nullable (`app/Domain/Learn/ValueObjects/ScheduleDate.php`, принимает только
-корректную дату). При назначении курса (§6.4) прохождения **не создаются
-вовсе**, поэтому `scheduled` возникает только изнутри Learn (или этим
-слушателем при оценке предыдущего урока).
-
-Значит, при оценке урока `L_k` база для `L_next` зависит от того, каким был
-`L_k`:
-
-| Статус оценённого `L_k` | База `schedule_date(L_next)` |
-|--------------------------|------------------------------|
-| был `scheduled` (дата есть) | `learns.schedule_date(L_k) + time_gap(L_next)` |
-| был `created` (даты нет) | `now + time_gap(L_next)` |
-
-`now` — момент события `graded` (`event->statusDate`).
-
-Реализация: `LearnStatePort::scheduleDate(...)` (§12.4) возвращает `null` для
-`created`; слушатель `RecalculateOnLessonGraded` при `null` подставляет
-`event->statusDate`.
-
-Ограничение: раз `ScheduleDate` не nullable, статус `scheduled` **всегда
-несёт дату**, а `created` — никогда. Поэтому «scheduled без даты» не
-существует и добавлять его в Learn не требуется: при назначении курса первый
-урок сразу получает `now` (§6.4), остальные — `created`; как только
-предыдущий оценён, `L_next` переходит `created → scheduled(now + gap)`.
+Механизм шедулинга, основанный на временных паузах между уроками, удалён в
+срезе S0. Паузы между уроками больше нет; планирование учебных планов и
+расписаний описывается в `docs/scheduler.md` (разделы 1 и 2), а его
+реализация относится к последующим срезам. Настоящий документ больше не
+задаёт алгоритм автоматического шедулинга по `schedule_date` и паузе между
+уроками.
 
 
 ---
@@ -845,7 +803,6 @@ HTTP-слой описан отдельно: **`docs/course-api-spec.md`**. Та
 | `InvalidCourseGrade` | 422 | `invalid_course_grade` |
 | `InvalidCompletion` | 422 | `invalid_completion` |
 | `InvalidNextLessonThreshold` | 422 | `invalid_next_lesson_threshold` |
-| `InvalidTimeGap` | 422 | `invalid_time_gap` |
 | `InvalidLocale` (VO `Locale`) | 422 | `invalid_locale` |
 | `InvalidCourseTitle` (VO `CourseTitle`) | 422 | `invalid_course_title` |
 
@@ -971,7 +928,7 @@ Action выполняет работу целиком до ответа. `202` �
 
 Application **не** имеет DTO-классов: HTTP-слой валидирует вход,
 собирает VO (`CourseTitle`, `CourseDescription`, `Locale`,
-`ThresholdMultiplier`, `NextLessonThreshold`, `TimeGap`, `LessonTypeId`)
+`ThresholdMultiplier`, `NextLessonThreshold`, `LessonTypeId`)
 и передаёт их в Action.
 
 `InvalidArgumentException` (пустой `CourseTitle` и т.п.) пока **не
@@ -1028,7 +985,6 @@ theme_id    bigint NOT NULL REFERENCES course_themes(id) ON DELETE CASCADE
 lesson_id   bigint NOT NULL REFERENCES lessons(id) ON DELETE CASCADE
 type_id     bigint NULL REFERENCES lesson_types(id) ON DELETE SET NULL
 "order"     integer NOT NULL
-time_gap    integer NOT NULL DEFAULT 2          -- часы
 created_at  timestamptz NOT NULL
 updated_at  timestamptz NOT NULL
 
@@ -1036,16 +992,6 @@ UNIQUE (theme_id, "order")
 UNIQUE (theme_id, lesson_id)         -- урок в теме не дублируется
 INDEX (lesson_id)                    -- обратный поиск «в каких курсах урок»
 ```
-
-`time_gap` — **целые часы** (integer, не дробные). Дефолт —
-`config('course.lessons.time_gap', 2)`. Применяется к уроку, который нужно
-запланировать: `schedule_date(L_next) = schedule_date(L_prev) + interval
-'<time_gap> hour'`. Для перехода между темами берётся `time_gap` первого
-урока следующей темы.
-
-Дробные разрывы (полчаса) не нужны. `[позже]` при необходимости — сменить тип
-на `interval` PostgreSQL без изменения доменного VO (VO хранит `int` часов,
-адаптер может расширить).
 
 `ON DELETE CASCADE` у **обоих** FK:
 
@@ -1090,7 +1036,7 @@ INDEX (course_id)                                -- «ученики курса�
 |--------|---------|---------|-------|-------|
 | `App\Models\Course` | `courses` | `SoftDeletes`, `UsesTimestamptz` | `owner()`, `taxonomy()`, `themes()`, `assignments()` | `next_lesson_threshold => float`, `complexity => float`, timestamps |
 | `App\Models\CourseTheme` | `course_themes` | `UsesTimestamptz` | `course()`, `lessons()` (`hasMany(CourseThemeLesson)->orderBy('order')`) | `order => int` |
-| `App\Models\CourseThemeLesson` | `course_theme_lessons` | `UsesTimestamptz` | `theme()`, `lesson()`, `type()` | `order/time_gap/type_id => int` |
+| `App\Models\CourseThemeLesson` | `course_theme_lessons` | `UsesTimestamptz` | `theme()`, `lesson()`, `type()` | `order/type_id => int` |
 | `App\Models\CourseAssignment` | `course_assignments` | `UsesTimestamptz` | `course()`, `student()`, `assignedBy()` | `completion/grade => float` |
 | `App\Models\LessonType` | `lesson_types` | `UsesTimestamptz` | `translations()`, `courseLessons()` | `next_lesson_threshold => float`, `sort => int` |
 | `App\Models\LessonTypeTranslation` | `lesson_type_translations` | — | `lessonType()` | — |
@@ -1103,11 +1049,6 @@ INDEX (course_id)                                -- «ученики курса�
 
 ```php
 return [
-    'lessons' => [
-        // Разрыв в часах по умолчанию между уроками темы (§4.2).
-        'time_gap' => (int) env('COURSE_LESSONS_TIME_GAP', 2),
-    ],
-
     'strategies' => [
         // Классы-реализации Application-портов (см. §7).
         'grade'      => \App\Application\Course\Strategies\AverageGradeStrategy::class,
@@ -1367,7 +1308,7 @@ AND started_at IS NULL` + `delete()`. Race-условие: между `SELECT` �
 
 | # | Что | Где |
 |---|-----|-----|
-| 1 | Инварианты VO (`CourseGrade`, `CourseCompletion`, `NextLessonThreshold`, `TimeGap`) | `tests/Unit/Course/ValueObjects` |
+| 1 | Инварианты VO (`CourseGrade`, `CourseCompletion`, `NextLessonThreshold`) | `tests/Unit/Course/ValueObjects` |
 | 2 | Агрегат: `addTheme`/`addLesson`/`reorder*` (нормализация order), блокировки `tax_id`/`locale` | `tests/Unit/Course/CourseTest` |
 | 3 | `flatLessons()` — порядок по (theme.order, lesson.order) | `tests/Unit/Course/CourseFlatOrderTest` |
 | 4 | Стратегии: average / ratio / threshold-admission | `tests/Unit/Course/Strategies` |
@@ -1390,30 +1331,26 @@ AND started_at IS NULL` + `delete()`. Race-условие: между `SELECT` �
 
 | # | Вопрос | Принято | Обоснование |
 |---|--------|---------|-------------|
-| 1 | `time_gap` — часы или минуты | часы, `int` | ответ заказчика (§2 вводных); `config('course.lessons.time_gap', 2)` |
-| 2 | Тип урока — где хранится | справочник `lesson_types` + `course_theme_lessons.type_id` | требование «нужен справочник, модель, миграция, локализации» |
-| 3 | Порядок допуска | плоский `(theme.order, lesson.order)` | ответ заказчика |
-| 4 | Источник события «урок оценён» | `LearnStatusChanged` c `status=graded` | ответ заказчика |
-| 5 | Шедулинг следующего | от `schedule_date` предыдущего + `time_gap(L_next)` | ответ заказчика |
-| 6 | Первый урок | `schedule_date = now` при назначении, без `time_gap` | ответ заказчика («для первого не нужно шедуленья») |
-| 7 | Смена `grade`/`completion` | синхронный пересчёт | ответ заказчика |
-| 8 | Таксономия курса | колонка `courses.tax_id`, одна связь | ответ заказчика |
-| 9 | Системные курсы (`user_id = null`) | видны всем кроме `parent` | школьные программы; `parent` — только назначенные детям |
-| 10 | Уникальность `(course_id, student_id)` | без soft delete у назначений | удаление назначения — реальный `DELETE`, повторное назначение разрешено |
-| 11 | `Course::changeLocale` | только на курсе без уроков | смена языка программы ломает уже выданные задания |
-| 12 | Масштаб оценок Learn (0..100) vs Course (0..1) | нормализация в адаптере | стратегии живут в `[0..1]` |
-| 13 | Как курсы узнают о `graded` | трейт `DrainsLearnEvents` + `Event::dispatch` (§17.1, вариант D) | шина — единственный источник события; домен Learn остаётся без зависимости от Laravel (аудит в `learn_statuses` синхронный, но событие в шину публикует Application) |
-| 14 | `time_gap` | **целые часы** (`integer`), не минуты | ответ заказчика |
-| 15 | `course_theme_lessons.lesson_id` | `ON DELETE CASCADE` | ответ заказчика; сиротские связи на мёртвый урок ломают листинг |
-| 16 | `lesson_taxonomy` уже `unique('lesson_id')` | урок в одном узле таксономии | найдено в БД; `courses.tax_id` — по-прежнему нужен для фильтра листинга без джойнов на уроки |
-| 17 | Кто создаёт системные курсы (`user_id = null`) | **только `admin`** | требование заказчика; методист/завуч системные курсы не создают |
-| 18 | Кто редактирует авторский курс | **только его создатель** | требование заказчика: `admin`/`methodologist`/`headteacher` видят все курсы, но правят только свои. `seesEverything()` больше не даёт прав на правку |
-| 19 | `admin` и авторские курсы | правит только свои, и только если создал их сам | системные — его исключительная зона; чужой авторский курс недоступен никому, кроме автора |
-| 20 | `RecalculateCourseForAllAction` синхронен | HTTP `200 {processed: N}` | `202` без очереди лгал бы клиенту; число обработанных назначений подтверждает, что работа выполнена |
-| 21 | Родитель и курсы детей | дети загружаются в `EloquentCourseContextResolver` из `user_relations` (действующие связи), доступ — по назначению ребёнку | контекст остаётся чистой проверкой по данным; `studentScopeIds()` даёт и ученику, и родителю единый список |
-| 22 | `student` и системные курсы | `canView(ownerId = null, isAssigned)` для student/parent отвечает `true` ТОЛЬКО при назначении | симметрия с листингом: чего нет в каталоге, того нет и по прямой ссылке |
-| 23 | `search` / `tax_id` в листинге | реализованы в `EloquentCourseRepository::applyFilters` для обоих методов | `tax_id` — узел вместе с поддеревом (`WITH RECURSIVE`), поиск — `ILIKE` по `title` и `description` |
-| 24 | VO `InvalidArgumentException` → HTTP | `InvalidLocale` и `InvalidCourseTitle` мапятся в `422` в `bootstrap/app.php` | контроллер дублирует ограничения ради красивых ошибок валидации, но VO могут сработать и в обход контроллера (Actions, CLI, очереди) |
+| 1 | Тип урока — где хранится | справочник `lesson_types` + `course_theme_lessons.type_id` | требование «нужен справочник, модель, миграция, локализации» |
+| 2 | Порядок допуска | плоский `(theme.order, lesson.order)` | ответ заказчика |
+| 3 | Источник события «урок оценён» | `LearnStatusChanged` c `status=graded` | ответ заказчика |
+| 4 | Смена `grade`/`completion` | синхронный пересчёт | ответ заказчика |
+| 5 | Таксономия курса | колонка `courses.tax_id`, одна связь | ответ заказчика |
+| 6 | Системные курсы (`user_id = null`) | видны всем кроме `parent` | школьные программы; `parent` — только назначенные детям |
+| 7 | Уникальность `(course_id, student_id)` | без soft delete у назначений | удаление назначения — реальный `DELETE`, повторное назначение разрешено |
+| 8 | `Course::changeLocale` | только на курсе без уроков | смена языка программы ломает уже выданные задания |
+| 9 | Масштаб оценок Learn (0..100) vs Course (0..1) | нормализация в адаптере | стратегии живут в `[0..1]` |
+| 10 | Как курсы узнают о `graded` | трейт `DrainsLearnEvents` + `Event::dispatch` (§17.1, вариант D) | шина — единственный источник события; домен Learn остаётся без зависимости от Laravel (аудит в `learn_statuses` синхронный, но событие в шину публикует Application) |
+| 11 | `course_theme_lessons.lesson_id` | `ON DELETE CASCADE` | ответ заказчика; сиротские связи на мёртвый урок ломают листинг |
+| 12 | `lesson_taxonomy` уже `unique('lesson_id')` | урок в одном узле таксономии | найдено в БД; `courses.tax_id` — по-прежнему нужен для фильтра листинга без джойнов на уроки |
+| 13 | Кто создаёт системные курсы (`user_id = null`) | **только `admin`** | требование заказчика; методист/завуч системные курсы не создают |
+| 14 | Кто редактирует авторский курс | **только его создатель** | требование заказчика: `admin`/`methodologist`/`headteacher` видят все курсы, но правят только свои. `seesEverything()` больше не даёт прав на правку |
+| 15 | `admin` и авторские курсы | правит только свои, и только если создал их сам | системные — его исключительная зона; чужой авторский курс недоступен никому, кроме автора |
+| 16 | `RecalculateCourseForAllAction` синхронен | HTTP `200 {processed: N}` | `202` без очереди лгал бы клиенту; число обработанных назначений подтверждает, что работа выполнена |
+| 17 | Родитель и курсы детей | дети загружаются в `EloquentCourseContextResolver` из `user_relations` (действующие связи), доступ — по назначению ребёнку | контекст остаётся чистой проверкой по данным; `studentScopeIds()` даёт и ученику, и родителю единый список |
+| 18 | `student` и системные курсы | `canView(ownerId = null, isAssigned)` для student/parent отвечает `true` ТОЛЬКО при назначении | симметрия с листингом: чего нет в каталоге, того нет и по прямой ссылке |
+| 19 | `search` / `tax_id` в листинге | реализованы в `EloquentCourseRepository::applyFilters` для обоих методов | `tax_id` — узел вместе с поддеревом (`WITH RECURSIVE`), поиск — `ILIKE` по `title` и `description` |
+| 20 | VO `InvalidArgumentException` → HTTP | `InvalidLocale` и `InvalidCourseTitle` мапятся в `422` в `bootstrap/app.php` | контроллер дублирует ограничения ради красивых ошибок валидации, но VO могут сработать и в обход контроллера (Actions, CLI, очереди) |
 
 ### 20.1. Закрытые вопросы (история)
 
@@ -1446,7 +1383,6 @@ AND started_at IS NULL` + `delete()`. Race-условие: между `SELECT` �
 | `InvalidCourseGrade` | Domain | оценка вне `[0..1]` |
 | `InvalidCompletion` | Domain | пройденность вне `[0..1]` |
 | `InvalidNextLessonThreshold` | Domain | порог не в `(0..1]` |
-| `InvalidTimeGap` | Domain | отрицательный разрыв |
 | `CourseAccessDenied` | Application | нет права (create/edit/assign) |
 | `CourseNotFound` | Application | курс не найден или soft-deleted |
 | `CourseNotFound` | Domain | курс не найден при поиске темы в агрегате |
@@ -1710,7 +1646,7 @@ HTTP-коды и машиночитаемые `code` — в §13.1.2. Applicatio
 
 **Шаг 3. Домен**
 `app/Domain/Course/ValueObjects/{CourseId, CourseThemeId, CourseAssignmentId,
-CourseTitle, CourseDescription, Locale, NextLessonThreshold, TimeGap,
+CourseTitle, CourseDescription, Locale, NextLessonThreshold,
 CourseGrade, CourseCompletion, LessonTypeId}` → `Enums/` (если нужны) →
 `Entities/{Course, CourseTheme, CourseLesson, FlatLesson}` →
 `Entities/CourseAssignment` → `Exceptions/*` (§21) → `Events/CourseChanged`,

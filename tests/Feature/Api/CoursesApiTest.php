@@ -48,7 +48,6 @@ function coursePayload(array $overrides = []): array
         'description' => 'Курс для 8 класса',
         'locale' => 'ru',
         'threshold_multipler' => 1.0,
-        'time_gap_multipler' => 1.0,
         ...$overrides,
     ];
 }
@@ -110,7 +109,7 @@ it('валидирует обязательные поля', function () {
 
     $this->postJson('/api/courses', [])
         ->assertUnprocessable()
-        ->assertJsonValidationErrors(['title', 'description', 'locale', 'threshold_multipler', 'time_gap_multipler']);
+        ->assertJsonValidationErrors(['title', 'description', 'locale', 'threshold_multipler']);
 });
 
 it('threshold_multipler обязателен при создании и должен быть положительным', function () {
@@ -145,52 +144,6 @@ it('threshold_multipler сохраняется, редактируется и о
     $this->getJson("/api/courses/{$id}")
         ->assertOk()
         ->assertJsonPath('threshold_multipler', 0.75);
-});
-
-it('time_gap_multipler обязателен при создании и принимает значения 0.0..100.0', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-
-    $this->postJson('/api/courses', coursePayload(['time_gap_multipler' => 100.5]))
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['time_gap_multipler']);
-
-    $this->postJson('/api/courses', coursePayload(['time_gap_multipler' => -0.5]))
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['time_gap_multipler']);
-
-    $this->postJson('/api/courses', coursePayload(['time_gap_multipler' => 0.0]))
-        ->assertCreated()
-        ->assertJsonPath('time_gap_multipler', 0.0);
-
-    $this->postJson('/api/courses', coursePayload(['time_gap_multipler' => 100.0]))
-        ->assertCreated()
-        ->assertJsonPath('time_gap_multipler', 100.0);
-});
-
-it('time_gap_multipler сохраняется, редактируется и отдаётся', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-
-    $response = $this->postJson('/api/courses', coursePayload(['time_gap_multipler' => 1.5]))
-        ->assertCreated();
-
-    expect((float) $response->json('time_gap_multipler'))->toBe(1.5);
-
-    $id = $response->json('id');
-
-    $this->patchJson("/api/courses/{$id}", ['time_gap_multipler' => 0.75])
-        ->assertOk()
-        ->assertJsonPath('time_gap_multipler', 0.75);
-
-    expect(DB::table('courses')->where('id', $id)->value('time_gap_multipler'))
-        ->toEqual(0.75);
-
-    $this->patchJson("/api/courses/{$id}", ['time_gap_multipler' => 101])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['time_gap_multipler']);
-
-    $this->getJson("/api/courses/{$id}")
-        ->assertOk()
-        ->assertJsonPath('time_gap_multipler', 0.75);
 });
 
 it('next_lesson_threshold не принимается и не отдаётся', function () {

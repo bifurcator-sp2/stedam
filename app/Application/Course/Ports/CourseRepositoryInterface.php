@@ -88,8 +88,11 @@ interface CourseRepositoryInterface
      * Пороги типов уроков из справочника lesson_types:
      * lesson_types.code => next_lesson_threshold (0..1).
      *
-     * Нужен AdmissionChecker'у и построению списка уроков с замками.
      * Ключ — код типа, потому что урок хранит именно код (lessons.type).
+     *
+     * @deprecated Dormant: порог допуска временно не учитывается в решениях
+     *             о доступе (см. docs/scheduler.md §2.3.6, §2.8). Метод
+     *             сохранён вместе с порогом до его возвращения.
      *
      * @param list<string> $codes
      * @return array<string, float>

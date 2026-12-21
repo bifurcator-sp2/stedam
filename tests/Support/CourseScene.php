@@ -15,8 +15,6 @@ use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGap;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
 use Tests\Support\Fakes\FakeTransactionManager;
 use Tests\Support\Fakes\InMemoryCourseAssignmentRepository;
@@ -134,7 +132,6 @@ final class CourseScene
                 $builtLessons[] = CourseLesson::create(
                     new LessonId($lessonId),
                     $lessonOrder++,
-                    TimeGap::zero(),
                 );
             }
 
@@ -154,7 +151,6 @@ final class CourseScene
             locale: new Locale('ru'),
             nextLessonThreshold: new NextLessonThreshold($threshold),
             thresholdMultiplier: ThresholdMultiplier::default(),
-            timeGapMultiplier: TimeGapMultiplier::default(),
             taxId: $taxId,
             themes: $builtThemes,
             updatedAt: null,

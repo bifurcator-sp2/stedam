@@ -106,3 +106,25 @@ if (!function_exists('domainZone')) {
         return new DateTimeZone($name);
     }
 }
+
+if (!function_exists('learnDomainDeps')) {
+    /**
+     * Зависимости для действий Learn, создающих домен personal:
+     * in-memory репозиторий доменов + EnsurePersonalDomainAction.
+     *
+     * @return array{0: \Tests\Support\Fakes\InMemoryLearnDomainRepository, 1: \App\Application\LearningDomains\Actions\EnsurePersonalDomainAction}
+     */
+    function learnDomainDeps(?\Tests\Support\FrozenClock $clock = null): array
+    {
+        $clock ??= new \Tests\Support\FrozenClock(new DateTimeImmutable('2025-01-01 12:00:00 UTC'));
+        $domains = new \Tests\Support\Fakes\InMemoryLearnDomainRepository();
+
+        $ensure = new \App\Application\LearningDomains\Actions\EnsurePersonalDomainAction(
+            $domains,
+            new \Tests\Support\Fakes\FakeTransactionManager(),
+            $clock,
+        );
+
+        return [$domains, $ensure];
+    }
+}

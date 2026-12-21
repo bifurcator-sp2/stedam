@@ -51,7 +51,6 @@ it('GET /api/lessons/{id} возвращает справочник типов �
             'color' => '#4CAF50',
             'sort' => 10,
             'next_lesson_threshold' => 0.75,
-            'time_gap' => 12,
         ]);
 });
 
@@ -75,7 +74,6 @@ it('GET /api/lessons/types отдаёт справочник с локализо
             'color' => '#2196F3',
             'sort' => 20,
             'next_lesson_threshold' => 0.333,
-            'time_gap' => 4,
         ]);
 });
 

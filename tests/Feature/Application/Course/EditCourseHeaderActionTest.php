@@ -6,7 +6,6 @@ use App\Application\Course\Actions\EditCourseHeaderAction;
 use App\Application\Course\Context\CourseViewerContext;
 use App\Application\Course\Exceptions\CourseAccessDenied;
 use App\Application\Course\Exceptions\CourseNotFound;
-use App\Application\Course\Services\LessonTimeGapResolver;
 use App\Domain\Course\Entities\Course;
 use App\Domain\Course\Entities\CourseLesson;
 use App\Domain\Course\Entities\CourseTheme;
@@ -21,8 +20,6 @@ use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGap;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
 use Tests\Support\CourseScene;
 
@@ -31,7 +28,6 @@ function makeEditHeaderAction(CourseScene $scene): EditCourseHeaderAction
     return new EditCourseHeaderAction(
         $scene->courses,
         $scene->lessons,
-        new LessonTimeGapResolver($scene->lessons),
         $scene->events,
     );
 }
@@ -58,7 +54,6 @@ function savedCourse(
             locale: new Locale('ru'),
             nextLessonThreshold: new NextLessonThreshold(0.6),
             thresholdMultiplier: ThresholdMultiplier::default(),
-            timeGapMultiplier: TimeGapMultiplier::default(),
             taxId: $taxId,
             themes: [],
             updatedAt: null,

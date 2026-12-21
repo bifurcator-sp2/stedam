@@ -9,7 +9,6 @@ use App\Application\Course\Exceptions\CourseAccessDenied;
 use App\Application\Course\Exceptions\CourseNotFound;
 use App\Application\Course\Ports\CourseRepositoryInterface;
 use App\Application\Course\Ports\LessonReaderInterface;
-use App\Application\Course\Services\LessonTimeGapResolver;
 use App\Domain\Course\Entities\Course;
 use App\Domain\Course\Entities\CourseLesson;
 use App\Domain\Course\Entities\CourseTheme;
@@ -23,7 +22,6 @@ use App\Domain\Course\ValueObjects\LessonId;
 use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use DateTimeImmutable;
 use Illuminate\Contracts\Events\Dispatcher;
 
@@ -44,10 +42,6 @@ use Illuminate\Contracts\Events\Dispatcher;
  * то есть удаление всего состава. Так фронт сохраняет курс одним запросом
  * (черновик редактора), а не серией атомарных мутаций.
  *
- * time_gap урока — производная (тип урока × time_gap_multipler курса),
- * считается LessonTimeGapResolver'ом и пересчитывается при каждом изменении
- * множителя, даже если состав в запросе не пришёл.
- *
  * CourseChanged публикуется только когда состав изменился: шапка не меняет
  * completion/grade назначений, пересчитывать нечего.
  *
@@ -66,7 +60,6 @@ final readonly class EditCourseHeaderAction
     public function __construct(
         private CourseRepositoryInterface $courses,
         private LessonReaderInterface $lessons,
-        private LessonTimeGapResolver $timeGaps,
         private Dispatcher $events,
     ) {}
 
@@ -77,7 +70,6 @@ final readonly class EditCourseHeaderAction
         ?CourseDescription $description = null,
         ?Locale $locale = null,
         ?ThresholdMultiplier $thresholdMultiplier = null,
-        ?TimeGapMultiplier $timeGapMultiplier = null,
         ?TaxonomyId $taxId = null,
         bool $changeTaxonomy = false,
         ?DateTimeImmutable $now = null,
@@ -113,28 +105,12 @@ final readonly class EditCourseHeaderAction
             $course = $course->changeThresholdMultiplier($thresholdMultiplier);
         }
 
-        if ($timeGapMultiplier !== null) {
-            $course = $course->changeTimeGapMultiplier($timeGapMultiplier);
-        }
-
         if ($changeTaxonomy) {
             $course = $this->moveWithTaxonomyCheck($course, $taxId);
         }
 
-        // Состав и паузы. Порядок важен: replaceThemes оставляет уроки без
-        // time_gap, затем общий пересчёт проставляет их по множителю — уже
-        // итоговому (он мог прийти в этом же запросе).
         if ($themes !== null) {
             $course = $this->replaceThemes($course, $themes);
-        }
-
-        // Пересчёт при любом изменении множителя: иначе сохранённый
-        // time_gap_multipler не влиял бы на паузы до следующей правки состава.
-        if ($timeGapMultiplier !== null) {
-            $lessonIds = $this->lessonIdsOf($course);
-            $gaps = $this->timeGaps->resolveMany($lessonIds, $course->timeGapMultiplier());
-
-            $course = $course->recalculateTimeGaps($gaps);
         }
 
         // Публикация — последним шагом: правки шапки относятся к состоянию
@@ -168,7 +144,6 @@ final readonly class EditCourseHeaderAction
     {
         $definitions = [];
         $themeIds = [];
-        $lessonIds = [];
 
         foreach ($themes as $theme) {
             $themeIds[] = $theme['id'] === null ? null : new CourseThemeId((int) $theme['id']);
@@ -176,63 +151,15 @@ final readonly class EditCourseHeaderAction
             $ids = [];
             foreach ($theme['lessons'] as $lessonId) {
                 $ids[] = new LessonId((int) $lessonId);
-                $lessonIds[] = new LessonId((int) $lessonId);
             }
 
             $definitions[] = [
                 'title' => (string) $theme['title'],
                 'lessonIds' => $ids,
-                'timeGaps' => [],
             ];
         }
 
-        $newCourse = $course->replaceThemes($definitions, $themeIds);
-
-        // Новые и переставленные уроки получают паузу по типу и множителю.
-        $gaps = $this->timeGaps->resolveMany(
-            $lessonIds,
-            $newCourse->timeGapMultiplier(),
-            $this->fallbackGaps($themes),
-        );
-
-        return $newCourse->recalculateTimeGaps($gaps);
-    }
-
-    /**
-     * Часы, пришедшие от клиента (если он их прислал) — на случай, когда
-     * тип урока неизвестен справочнику.
-     *
-     * @param list<array{id: int|null, title: string, lessons: list<int>}> $themes
-     * @return array<int, int>
-     */
-    private function fallbackGaps(array $themes): array
-    {
-        $fallbacks = [];
-
-        foreach ($themes as $theme) {
-            foreach ($theme['lessons'] as $lessonId) {
-                $hours = $theme['time_gaps'][(int) $lessonId] ?? null;
-
-                if ($hours !== null) {
-                    $fallbacks[(int) $lessonId] = (int) $hours;
-                }
-            }
-        }
-
-        return $fallbacks;
-    }
-    /**
-     * @return list<LessonId>
-     */
-    private function lessonIdsOf(Course $course): array
-    {
-        $ids = [];
-
-        foreach ($course->flatLessons() as $entry) {
-            $ids[] = $entry['lesson']->lessonId();
-        }
-
-        return $ids;
+        return $course->replaceThemes($definitions, $themeIds);
     }
 
     /**

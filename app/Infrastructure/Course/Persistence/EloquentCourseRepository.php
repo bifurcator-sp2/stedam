@@ -17,8 +17,6 @@ use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGap;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
 use App\Models\Course as CourseModel;
 use App\Models\CourseTheme as ThemeModel;
@@ -212,6 +210,10 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
         return array_map(static fn ($row): int => (int) $row->id, $rows);
     }
 
+    /**
+     * @deprecated Dormant: порог допуска временно не учитывается в решениях
+     *             о доступе (см. docs/scheduler.md §2.3.6, §2.8).
+     */
     public function typeThresholdsByCode(array $codes): array
     {
         if ($codes === []) {
@@ -243,7 +245,6 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
             locale: new Locale($model->locale),
             nextLessonThreshold: new NextLessonThreshold((float) $model->next_lesson_threshold),
             thresholdMultiplier: new ThresholdMultiplier((float) $model->threshold_multipler),
-            timeGapMultiplier: new TimeGapMultiplier((float) $model->time_gap_multipler),
             taxId: $model->tax_id === null ? null : new TaxonomyId((int) $model->tax_id),
             themes: $themes,
             updatedAt: $model->updated_at === null
@@ -261,7 +262,6 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
             $lessons[] = new CourseLesson(
                 lessonId: new LessonId((int) $lessonModel->lesson_id),
                 order: (int) $lessonModel->order,
-                timeGap: new TimeGap((int) $lessonModel->time_gap),
             );
         }
 
@@ -290,7 +290,6 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
         // next_lesson_threshold курса не пишем: значение задаётся БД-дефолтом,
         // в API его нет (docs/course-api-spec.md §1.1, §2.3–2.4).
         $model->threshold_multipler = $course->thresholdMultiplier()->value;
-        $model->time_gap_multipler = $course->timeGapMultiplier()->value;
         $model->tax_id = $course->taxId()?->value;
         $model->published = $course->isPublished();
         $model->save();
@@ -377,7 +376,6 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
             ]);
 
             $row->order = $lesson->order();
-            $row->time_gap = $lesson->timeGap()->hours;
             $row->save();
 
             $kept[] = $row->id;

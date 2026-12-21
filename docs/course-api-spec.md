@@ -82,7 +82,6 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
 - Даты — ISO-8601 с таймзоной: `2025-01-15T10:30:00+00:00`.
 - Пороги, оценки, пройденность — десятичные дроби в диапазоне `0..1`
   (например `0.6`), НЕ проценты.
-- `time_gap` — **целые часы** (не минуты).
 
 ### 0.6. Множитель порога допуска (`threshold_multipler`)
 
@@ -100,6 +99,8 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
 - При **создании** курса поле **обязательно** (§2.3).
 - При **редактировании** — необязательно: отсутствует ключ → «не менять»
   (§2.4). Значение `≤ 0` → `422` (ошибка валидации `threshold_multipler`).
+- В срезе S0 порог сохранён в коде и БД, но временно не учитывается в
+  решениях о доступе (docs/scheduler.md §2.3.6, §2.8).
 
 ### 0.5. Коды ошибок домена
 
@@ -115,7 +116,6 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
 | 422 | `InvalidCourseOrder` | `invalid_course_order` | дубль/неположительный order (доменное; через API курсов недостижимо) |
 | 422 | `InvalidCourseGrade` | `invalid_course_grade` | оценка вне `0..1` |
 | 422 | `InvalidCompletion` | `invalid_completion` | пройденность вне `0..1` |
-| 422 | `InvalidTimeGap` | `invalid_time_gap` | отрицательный разрыв |
 
 > `InvalidNextLessonThreshold` (`invalid_next_lesson_threshold`) остаётся
 > доменным исключением VO `NextLessonThreshold`, но через API курсов больше
@@ -148,7 +148,6 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
   "description": "Курс для 8 класса",
   "locale": "ru",
   "threshold_multipler": 1.0,
-  "time_gap_multipler": 1.0,
   "tax_id": 31,
   "published": false,
   "updated_at": "2025-01-15T10:30:00+00:00",
@@ -163,7 +162,6 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
           "lesson_id": 101,
           "id": 101,
           "order": 1,
-          "time_gap": 2,
           "type": "class_work",
           "title": "Циклы",
           "description": "Про for и while",
@@ -184,7 +182,6 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
 | `description` | string | описание |
 | `locale` | string | `ru` / `en` / ... |
 | `threshold_multipler` | float | множитель базового порога типа урока (§0.6), дефолт `1.0` |
-| `time_gap_multipler` | float | множитель базового разрыва типа урока, дефолт `1.0` |
 | `tax_id` | int \| null | узел таксономии |
 | `published` | bool | опубликован ли курс |
 | `updated_at` | string \| null | ISO-8601 |
@@ -198,7 +195,6 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
 | `lesson_id` | int | id урока |
 | `id` | int | дубль `lesson_id` (исторический ключ, удобно фронту) |
 | `order` | int | позиция урока в теме, 1-based |
-| `time_gap` | int | разрыв перед уроком, **целые часы** (§0.4) |
 | `type` | string \| null | **код типа урока** (`lessons.type`): `class_work`, `home_work`, … |
 | `title` | string \| null | **название урока** |
 | `description` | string \| null | **описание урока** |
@@ -501,7 +497,7 @@ PUT    /api/courses/{course_id}/themes/{theme_id}/lessons/{lesson_id}/position
 
 ### ~~2.7. Уроки в теме~~ — удалено
 
-Маршруты §2.7 (добавить/убрать/переставить урок, смена типа и разрыва)
+Маршруты §2.7 (добавить/убрать/переставить урок, смена типа)
 удалены вместе с §2.6. См. пояснение выше.
 
 ---

@@ -233,7 +233,7 @@ HTTP-слой к таблице справочника **не обращаетс
 Реализация — `App\Infrastructure\Persistence\Queries\EloquentLessonTypeQuery`
 (переводы грузятся только для текущей локали и `app.fallback_locale`).
 `LessonTypeOption` — readonly-DTO Application-слоя
-(`code`, `title`, `description`, `color`, `sort`, `next_lesson_threshold`, `time_gap`), не модель.
+(`code`, `title`, `description`, `color`, `sort`, `next_lesson_threshold`), не модель.
 
 ### 7.2. `App\Application\LessonBlocks\Ports\LessonBlockRepositoryInterface`
 
@@ -430,8 +430,7 @@ Accept-Language: ru
       "description": "Работа выполняется на уроке",
       "color": "#4CAF50",
       "sort": 10,
-      "next_lesson_threshold": 0.75,
-      "time_gap": 12
+      "next_lesson_threshold": 0.75
     }
   ]
 }
@@ -446,7 +445,6 @@ Accept-Language: ru
 | `color` | string \| null | UI-подсказка цвета |
 | `sort` | int | порядок в селектах (список уже отсортирован: `sort`, затем `id`) |
 | `next_lesson_threshold` | float | базовый порог допуска к следующему уроку, `0..1` (`course-api-spec` §0.6) |
-| `time_gap` | int | дефолтный разрыв между уроками, целые часы (`lesson_types.time_gap`, `course-api-spec` §0.4) |
 
 - Источник — `ListLessonTypesAction` → `LessonTypeQueryInterface::allOrdered()`,
   ответ — `LessonTypeResource`. Тот же DTO, что в §8.2.1–8.2.2, поэтому формат

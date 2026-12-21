@@ -101,6 +101,7 @@ it('start публикует LearnStatusChanged со статусом in_progres
         new FakeStatusLogger(),
         learnEventsStudent(),
         learnEventsClock(),
+        ...learnDomainDeps(learnEventsClock()),
     );
 
     $action(new StartLearnData(new UserId(1), new LessonId(10)));
@@ -126,6 +127,7 @@ it('start нового прохождения НЕ дублирует событ
         $logger,
         learnEventsStudent(),
         learnEventsClock(),
+        ...learnDomainDeps(learnEventsClock()),
     );
 
     $action(new StartLearnData(new UserId(1), new LessonId(10)));
@@ -147,6 +149,7 @@ it('schedule публикует LearnStatusChanged со статусом schedul
         learnEventsTeacher(),
         new FakeStatusLogger(),
         learnEventsClock(),
+        ...learnDomainDeps(learnEventsClock()),
     );
 
     $action(new ScheduleLearnData(
@@ -174,6 +177,7 @@ it('schedule (assign без даты) публикует статус created', 
         learnEventsTeacher(),
         new FakeStatusLogger(),
         learnEventsClock(),
+        ...learnDomainDeps(learnEventsClock()),
     );
 
     $action(new ScheduleLearnData(
@@ -208,6 +212,7 @@ it('cancel публикует LearnStatusChanged со статусом created',
         learnEventsTeacher(),
         new FakeStatusLogger(),
         learnEventsClock(),
+        ...learnDomainDeps(learnEventsClock()),
     );
 
     $action($learn->id(), new UserId(2));

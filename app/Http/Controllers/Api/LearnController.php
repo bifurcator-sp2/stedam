@@ -21,6 +21,7 @@ use App\Application\Learn\Actions\SaveLearnCommentsAction;
 use App\Application\Learn\Actions\StartLearnAction;
 use App\Application\Learn\Context\ContextResolverInterface;
 use App\Application\Learn\Context\ViewerRole;
+use App\Application\Scheduling\Actions\CreateStandaloneLearnAction;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\SnapshotReaderInterface;
 use App\Application\Lessons\Actions\ListLessonTypesAction;
@@ -43,6 +44,7 @@ use App\Domain\Learn\ValueObjects\LessonId;
 use App\Domain\Lessons\ValueObjects\LessonId as LessonsLessonId;
 use App\Domain\Learn\ValueObjects\ScheduleDate;
 use App\Domain\Learn\ValueObjects\UserId;
+use App\Domain\LearningDomains\ValueObjects\UserId as DomainUserId;
 use App\Domain\Shared\Exceptions\RedirectConflict;
 use App\Http\Resources\LearnListResource;
 use App\Http\Resources\LearnResource;
@@ -209,11 +211,21 @@ class LearnController
 
         $validated = $request->validate([
             'lesson_id' => ['required', 'integer', 'exists:lessons,id'],
+            // Опциональный контекст плана/домена (docs/scheduler.md §2.3.5):
+            // позволяет стартовать конкретное запланированное прохождение.
+            'plane_schedule_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'learn_domain_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ]);
 
         $learn = $start(new StartLearnData(
             userId: new UserId((int) $user->id),
             lessonId: new LessonId((int) $validated['lesson_id']),
+            planeScheduleId: isset($validated['plane_schedule_id'])
+                ? (int) $validated['plane_schedule_id']
+                : null,
+            learnDomainId: isset($validated['learn_domain_id'])
+                ? (int) $validated['learn_domain_id']
+                : null,
         ));
 
         $learnModel = LearnModel::query()->findOrFail($learn->id()->value);
@@ -415,6 +427,35 @@ class LearnController
         ));
 
         return response()->json(new LearnResource($entity));
+    }
+
+    /**
+     * Отдельное прохождение урока вне плана в personal-домене ученика
+     * (docs/scheduler.md §2.5.7, §2.6).
+     *
+     * POST /learns/standalone
+     * body: { lesson_id: int }
+     * Ответ 201: LearnResource (status created, schedule_date = null).
+     */
+    public function standalone(
+        Request $request,
+        CreateStandaloneLearnAction $action,
+    ): JsonResponse {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['message' => 'Unauthenticated'], 401);
+        }
+
+        $validated = $request->validate([
+            'lesson_id' => ['required', 'integer', 'exists:lessons,id'],
+        ]);
+
+        $entity = $action->execute(
+            new DomainUserId((int) $user->id),
+            (int) $validated['lesson_id'],
+        );
+
+        return response()->json(new LearnResource($entity), 201);
     }
 
     /**

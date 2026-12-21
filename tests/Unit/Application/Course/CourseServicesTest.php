@@ -19,24 +19,21 @@ use App\Domain\Course\ValueObjects\LessonId;
 use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
-use App\Domain\Course\ValueObjects\TimeGap;
-use App\Domain\Course\ValueObjects\TimeGapMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
 use Tests\Support\Fakes\InMemoryLearnPort;
 use Tests\Support\Fakes\InMemoryLessonReader;
 
 /**
- * @param list<array{int, TimeGap|null}> $lessons [lessonId, timeGap]
+ * @param list<int> $lessonIds
  */
-function serviceCourse(array $lessons, float $threshold = 0.6): Course
+function serviceCourse(array $lessonIds, float $threshold = 0.6): Course
 {
     $built = [];
 
-    foreach ($lessons as $index => [$lessonId, $timeGap]) {
+    foreach ($lessonIds as $index => $lessonId) {
         $built[] = CourseLesson::create(
             new LessonId($lessonId),
             $index + 1,
-            $timeGap ?? TimeGap::zero(),
         );
     }
 
@@ -48,7 +45,6 @@ function serviceCourse(array $lessons, float $threshold = 0.6): Course
         locale: new Locale('ru'),
         nextLessonThreshold: new NextLessonThreshold($threshold),
         thresholdMultiplier: ThresholdMultiplier::default(),
-        timeGapMultiplier: TimeGapMultiplier::default(),
         taxId: null,
         themes: [CourseTheme::restore(new CourseThemeId(1), 'Тема', 1, $built)],
         updatedAt: null,
@@ -59,7 +55,7 @@ describe('AdmissionChecker', function () {
     it('берёт оценку предыдущего урока из порта Learn', function () {
         $learn = new InMemoryLearnPort();
         $student = new UserId(5);
-        $course = serviceCourse([[10, null], [20, null]]);
+        $course = serviceCourse([10, 20]);
 
         $learn->setGrade($student, new LessonId(10), 0.9);
 
@@ -74,7 +70,7 @@ describe('AdmissionChecker', function () {
 
     it('не допускает, если предыдущий урок не оценён', function () {
         $learn = new InMemoryLearnPort();
-        $course = serviceCourse([[10, null], [20, null]]);
+        $course = serviceCourse([10, 20]);
 
         $checker = new AdmissionChecker(
             $learn,
@@ -90,7 +86,7 @@ describe('AdmissionChecker', function () {
         $lessons = new InMemoryLessonReader();
         $student = new UserId(5);
         // Урок 20 — типа control_work, порог типа 0.9.
-        $course = serviceCourse([[10, null], [20, null]], threshold: 0.5);
+        $course = serviceCourse([10, 20], threshold: 0.5);
 
         $lessons->addLesson(20, 0.5);
         $lessons->setType(20, 'control_work');
@@ -110,7 +106,7 @@ describe('AdmissionChecker', function () {
     it('строит карту допуска по всем урокам', function () {
         $learn = new InMemoryLearnPort();
         $student = new UserId(5);
-        $course = serviceCourse([[10, null], [20, null], [30, null]]);
+        $course = serviceCourse([10, 20, 30]);
 
         $learn->setGrade($student, new LessonId(10), 0.9);
 
@@ -135,7 +131,7 @@ describe('CourseGradeRecalculator', function () {
     it('считает grade и completion по данным порта Learn', function () {
         $learn = new InMemoryLearnPort();
         $student = new UserId(5);
-        $course = serviceCourse([[10, null], [20, null], [30, null]]);
+        $course = serviceCourse([10, 20, 30]);
 
         $learn->setGrade($student, new LessonId(10), 1.0);
         $learn->setGrade($student, new LessonId(20), 0.5);
@@ -164,7 +160,7 @@ describe('CourseGradeRecalculator', function () {
 
     it('даёт нули, когда ничего не сдано', function () {
         $learn = new InMemoryLearnPort();
-        $course = serviceCourse([[10, null], [20, null]]);
+        $course = serviceCourse([10, 20]);
 
         $recalculator = new CourseGradeRecalculator(
             $learn,
@@ -188,7 +184,7 @@ describe('CourseGradeRecalculator', function () {
 
     it('не меняет идентичность назначения', function () {
         $learn = new InMemoryLearnPort();
-        $course = serviceCourse([[10, null]]);
+        $course = serviceCourse([10]);
         $learn->setGrade(new UserId(5), new LessonId(10), 1.0);
 
         $recalculator = new CourseGradeRecalculator(

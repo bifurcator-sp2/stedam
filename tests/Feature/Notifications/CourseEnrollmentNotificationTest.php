@@ -32,7 +32,6 @@ function courseNotifCourse(User $teacher, string $title = 'Основы Python')
         'description' => 'Курс для 8 класса',
         'locale' => 'ru',
         'threshold_multipler' => 1.0,
-        'time_gap_multipler' => 1.0,
     ])->assertCreated()->json('id');
 }
 

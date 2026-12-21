@@ -67,7 +67,6 @@ function lrgCourseWithLesson(User $owner, User $student, LessonModel $lesson): a
         'theme_id' => $theme->id,
         'lesson_id' => $lesson->id,
         'order' => 1,
-        'time_gap' => 0,
     ]);
 
     $assignment = CourseAssignmentModel::query()->create([

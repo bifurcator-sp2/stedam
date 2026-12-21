@@ -24,5 +24,11 @@ final readonly class LearnStatusChanged
         public LearnStatus $status,
         public DateTimeImmutable $statusDate,
         public ?ScheduleDate $scheduleDate = null,
+        // Владелец, домен и план нужны смежным контекстам (прогресс плана),
+        // чтобы не читать learns повторно. Необязательны для обратной
+        // совместимости с уже существующими подписчиками/тестами.
+        public ?int $userId = null,
+        public ?int $learnDomainId = null,
+        public ?int $planeScheduleId = null,
     ) {}
 }

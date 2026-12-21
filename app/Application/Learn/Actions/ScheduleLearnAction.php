@@ -12,11 +12,14 @@ use App\Application\Learn\Exceptions\LessonNotFound;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\LessonRepositoryInterface;
 use App\Application\Learn\Ports\StatusLoggerInterface;
+use App\Application\LearningDomains\Actions\EnsurePersonalDomainAction;
+use App\Application\LearningDomains\Ports\LearnDomainRepositoryInterface;
 use App\Application\Shared\Clock;
 use App\Domain\Learn\Entities\Learn;
 use App\Domain\Learn\Enums\LearnStatus;
 use App\Domain\Learn\Exceptions\InvalidStatusTransition;
 use App\Domain\Learn\ValueObjects\ScheduleDate;
+use App\Domain\LearningDomains\ValueObjects\UserId as DomainUserId;
 
 /**
  * Учитель назначает/планирует урок ученику.
@@ -39,6 +42,8 @@ final readonly class ScheduleLearnAction
         private ContextResolverInterface $contextResolver,
         private StatusLoggerInterface $statusLogger,
         private Clock $clock,
+        private LearnDomainRepositoryInterface $domains,
+        private EnsurePersonalDomainAction $ensurePersonalDomain,
     ) {}
 
     public function __invoke(ScheduleLearnData $data): Learn
@@ -68,9 +73,30 @@ final readonly class ScheduleLearnAction
 
         // 1. Новое прохождение.
         if ($existing === null) {
+            // Ручное (пере)планирование вне плана допустимо только в
+            // personal-домене ученика (docs/scheduler.md §2.3.5, §2.8):
+            // в групповых доменах источник learns — plane_schedules.
+            $personal = $this->domains->findPersonalByUser($data->targetUserId)
+                ?? $this->ensurePersonalDomain->execute(
+                    new DomainUserId($data->targetUserId->value),
+                );
+            $learnDomainId = $personal->id()
+                ?? throw new \LogicException('Saved personal domain must have an id');
+
             $learn = $data->scheduleDate !== null
-                ? Learn::schedule($data->targetUserId, $data->lessonId, $data->scheduleDate, $now)
-                : Learn::assign($data->targetUserId, $data->lessonId, $now);
+                ? Learn::schedule(
+                    $data->targetUserId,
+                    $data->lessonId,
+                    $data->scheduleDate,
+                    $now,
+                    learnDomainId: $learnDomainId->value,
+                )
+                : Learn::assign(
+                    $data->targetUserId,
+                    $data->lessonId,
+                    $now,
+                    learnDomainId: $learnDomainId->value,
+                );
 
             $learn = $this->learns->save($learn);
             $this->drainInitialStatus($learn);

@@ -178,7 +178,7 @@ it('teacher assigns (no date) creates created learn', function () use ($clock) {
     $lessons->add(10);
 
     $resolver = new StubContextResolver([1 => teacherContext(1, [5])]);
-    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock());
+    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock(), ...learnDomainDeps($clock()));
 
     $result = $action(new ScheduleLearnData(
         viewerId: new UserId(1),
@@ -197,7 +197,7 @@ it('teacher schedules (with date) creates scheduled learn', function () use ($cl
     $lessons->add(10);
 
     $resolver = new StubContextResolver([1 => teacherContext(1, [5])]);
-    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock());
+    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock(), ...learnDomainDeps($clock()));
 
     $result = $action(new ScheduleLearnData(
         viewerId: new UserId(1),
@@ -216,7 +216,7 @@ it('teacher cannot schedule for user outside scope', function () use ($clock) {
     $lessons->add(10);
 
     $resolver = new StubContextResolver([1 => teacherContext(1, [7])]);
-    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock());
+    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock(), ...learnDomainDeps($clock()));
 
     expect(fn () => $action(new ScheduleLearnData(
         viewerId: new UserId(1),
@@ -238,7 +238,7 @@ it('assign requires canAssign (canSchedule not enough)', function () use ($clock
         canGrade: true, canAssign: false, canSchedule: true,
         canCancel: true, canStart: false, canSave: false,
     )]);
-    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock());
+    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock(), ...learnDomainDeps($clock()));
 
     expect(fn () => $action(new ScheduleLearnData(
         viewerId: new UserId(1),
@@ -261,7 +261,7 @@ it('schedule requires canSchedule (canAssign not enough)', function () use ($clo
         canGrade: true, canAssign: true, canSchedule: false,
         canCancel: true, canStart: false, canSave: false,
     )]);
-    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock());
+    $action = new ScheduleLearnAction($repo, $lessons, $resolver, new FakeStatusLogger(), $clock(), ...learnDomainDeps($clock()));
 
     expect(fn () => $action(new ScheduleLearnData(
         viewerId: new UserId(1),

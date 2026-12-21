@@ -25,7 +25,6 @@ class Course extends Model
         'description',
         'next_lesson_threshold',
         'threshold_multipler',
-        'time_gap_multipler',
         'locale',
         'tax_id',
         'complexity',
@@ -38,7 +37,6 @@ class Course extends Model
         'published' => 'boolean',
         'next_lesson_threshold' => 'float',
         'threshold_multipler' => 'float',
-        'time_gap_multipler' => 'float',
         'complexity' => 'float',
     ];
 
@@ -63,6 +61,11 @@ class Course extends Model
         return $this->hasMany(CourseTheme::class)->orderBy('order');
     }
 
+    /**
+     * @deprecated Legacy-связь: записи course_assignments игнорируются новой
+     *             подсистемой планирования (plane_schedules_users), см.
+     *             docs/scheduler.md §2.3.6.
+     */
     public function assignments(): HasMany
     {
         return $this->hasMany(CourseAssignment::class);

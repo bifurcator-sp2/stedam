@@ -25,7 +25,6 @@ class LessonTypeResource extends JsonResource
             'color' => $this->color,
             'sort' => $this->sort,
             'next_lesson_threshold' => $this->nextLessonThreshold,
-            'time_gap' => $this->timeGap,
         ];
     }
 }

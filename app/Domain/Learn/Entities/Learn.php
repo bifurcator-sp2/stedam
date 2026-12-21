@@ -44,6 +44,8 @@ final class Learn
         private DateTimeImmutable $statusDate,
         private ?DateTimeImmutable $completedAt,
         private ?DateTimeImmutable $startedAt = null,
+        private ?int $learnDomainId = null,
+        private ?int $planeScheduleId = null,
     ) {
     }
 
@@ -60,6 +62,8 @@ final class Learn
         SnapshotHash $snapshot,
         LearnQuestions $questions,
         DateTimeImmutable $now,
+        ?int $learnDomainId = null,
+        ?int $planeScheduleId = null,
     ): self {
         return new self(
             id: null,
@@ -77,6 +81,8 @@ final class Learn
             statusDate: $now,
             completedAt: null,
             startedAt: $now,
+            learnDomainId: $learnDomainId,
+            planeScheduleId: $planeScheduleId,
         );
     }
 
@@ -88,6 +94,8 @@ final class Learn
         LessonId $lessonId,
         ScheduleDate $scheduleDate,
         DateTimeImmutable $now,
+        ?int $learnDomainId = null,
+        ?int $planeScheduleId = null,
     ): self {
         return new self(
             id: null,
@@ -104,6 +112,8 @@ final class Learn
             archivedAt: null,
             statusDate: $now,
             completedAt: null,
+            learnDomainId: $learnDomainId,
+            planeScheduleId: $planeScheduleId,
         );
     }
 
@@ -114,6 +124,8 @@ final class Learn
         UserId $userId,
         LessonId $lessonId,
         DateTimeImmutable $now,
+        ?int $learnDomainId = null,
+        ?int $planeScheduleId = null,
     ): self {
         return new self(
             id: null,
@@ -130,6 +142,8 @@ final class Learn
             archivedAt: null,
             statusDate: $now,
             completedAt: null,
+            learnDomainId: $learnDomainId,
+            planeScheduleId: $planeScheduleId,
         );
     }
 
@@ -153,6 +167,8 @@ final class Learn
         ?DateTimeImmutable $completedAt,
         ?DateTimeImmutable $startedAt = null,
         ?LearnQuestions $questions = null,
+        ?int $learnDomainId = null,
+        ?int $planeScheduleId = null,
     ): self {
         if ($status === LearnStatus::InProgress && $snapshot === null) {
             throw new SnapshotMissing('Learn in in_progress status must have a snapshot');
@@ -184,6 +200,8 @@ final class Learn
             statusDate: $statusDate,
             completedAt: $completedAt,
             startedAt: $startedAt,
+            learnDomainId: $learnDomainId,
+            planeScheduleId: $planeScheduleId,
         );
     }
 
@@ -410,6 +428,9 @@ final class Learn
             status: $this->status,
             statusDate: $now,
             scheduleDate: $this->scheduleDate,
+            userId: $this->userId->value,
+            learnDomainId: $this->learnDomainId,
+            planeScheduleId: $this->planeScheduleId,
         );
     }
 
@@ -490,6 +511,9 @@ final class Learn
             status: $this->status,
             statusDate: $this->statusDate,
             scheduleDate: $this->scheduleDate,
+            userId: $this->userId->value,
+            learnDomainId: $this->learnDomainId,
+            planeScheduleId: $this->planeScheduleId,
         );
     }
 
@@ -568,6 +592,24 @@ final class Learn
     public function startedAt(): ?DateTimeImmutable
     {
         return $this->startedAt;
+    }
+
+    /**
+     * Домен, в котором идёт прохождение (null — legacy-строка до
+     * появления доменов, docs/scheduler.md §2.3.5).
+     */
+    public function learnDomainId(): ?int
+    {
+        return $this->learnDomainId;
+    }
+
+    /**
+     * План-источник прохождения; null — standalone-прохождение
+     * (docs/scheduler.md §2.5.7).
+     */
+    public function planeScheduleId(): ?int
+    {
+        return $this->planeScheduleId;
     }
 
     /**

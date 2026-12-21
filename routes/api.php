@@ -9,13 +9,16 @@ use App\Http\Controllers\Api\CoursesController;
 use App\Http\Controllers\Api\DeviceAccessController;
 use App\Http\Controllers\Api\ImpersonationController;
 use App\Http\Controllers\Api\LearnController;
+use App\Http\Controllers\Api\LearnDomainsController;
 use App\Http\Controllers\Api\LessonController;
 use App\Http\Controllers\Api\NotificationsController;
+use App\Http\Controllers\Api\PlaneSchedulesController;
 use App\Http\Controllers\Api\PreGradeEstimationController;
 use App\Http\Controllers\Api\PushSubscriptionsController;
 use App\Http\Controllers\Api\RequestedActionsController;
 use App\Http\Controllers\Api\ResolversController;
 use App\Http\Controllers\Api\RoleController;
+use App\Http\Controllers\Api\ScheduleController;
 use App\Http\Controllers\Api\TaskForLearnController;
 use App\Http\Controllers\Api\TaskGenerateController;
 use App\Http\Controllers\Api\TaskResolversCatalogController;
@@ -133,6 +136,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/parent/children', [LearnController::class, 'parentChildren']);
     Route::get('/parent/learns', [LearnController::class, 'parentLearns']);
     Route::post('/learns/schedule', [LearnController::class, 'schedule']);
+    Route::post('/learns/standalone', [LearnController::class, 'standalone']);
     Route::get('/learns/{learn}', [LearnController::class, 'show'])->whereNumber('learn');
 
     Route::post('/learns/{learn}/grade', [LearnController::class, 'grade'])->whereNumber('learn');
@@ -243,6 +247,78 @@ Route::middleware('auth:sanctum')->prefix('admin/impersonate')->group(function (
     Route::get('/status', [$impersonation, 'status']);
     // Завершить просмотр (кнопка «Вернуться»).
     Route::post('/stop', [$impersonation, 'stop']);
+});
+
+// --- Расписания (контракт: docs/scheduler-api-spec.md) ---
+// Домены обучения: CRUD/список/поиск групповых, чтение personal, правила.
+Route::middleware('auth:sanctum')->prefix('learn-domains')->group(function () {
+    $c = LearnDomainsController::class;
+
+    Route::get('/', [$c, 'index'])->name('api.learn-domains.index');
+    Route::post('/', [$c, 'store'])->name('api.learn-domains.store');
+    Route::get('/personal', [$c, 'personal'])->name('api.learn-domains.personal');
+    Route::get('/personal/{userId}', [$c, 'personalForUser'])
+        ->whereNumber('userId')
+        ->name('api.learn-domains.personal.user');
+    Route::get('/teacher', [$c, 'teacher'])->name('api.learn-domains.teacher');
+    Route::get('/{id}', [$c, 'show'])->whereNumber('id')->name('api.learn-domains.show');
+    Route::match(['put', 'patch'], '/{id}', [$c, 'update'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.update');
+    Route::delete('/{id}', [$c, 'destroy'])->whereNumber('id')->name('api.learn-domains.destroy');
+    Route::get('/{id}/rule', [$c, 'rule'])->whereNumber('id')->name('api.learn-domains.rule');
+    Route::put('/{id}/rule', [$c, 'updateRule'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.rule.update');
+});
+
+// Учебные планы, записи учеников, self-enrollment и прогресс плана.
+Route::middleware('auth:sanctum')->prefix('plane-schedules')->group(function () {
+    $c = PlaneSchedulesController::class;
+
+    Route::get('/', [$c, 'index'])->name('api.plane-schedules.index');
+    Route::post('/', [$c, 'store'])->name('api.plane-schedules.store');
+    Route::post('/self-enroll', [$c, 'selfEnroll'])->name('api.plane-schedules.self-enroll');
+    Route::get('/{id}', [$c, 'show'])->whereNumber('id')->name('api.plane-schedules.show');
+    Route::delete('/{id}', [$c, 'destroy'])->whereNumber('id')->name('api.plane-schedules.destroy');
+    Route::patch('/{id}/rules', [$c, 'changeRules'])
+        ->whereNumber('id')
+        ->name('api.plane-schedules.rules');
+    Route::match(['put', 'patch'], '/{id}/start', [$c, 'shiftStart'])
+        ->whereNumber('id')
+        ->name('api.plane-schedules.start');
+    Route::get('/{id}/students', [$c, 'students'])
+        ->whereNumber('id')
+        ->name('api.plane-schedules.students');
+    Route::post('/{id}/students', [$c, 'enroll'])
+        ->whereNumber('id')
+        ->name('api.plane-schedules.enroll');
+    Route::delete('/{id}/students/{userId}', [$c, 'removeStudent'])
+        ->whereNumber('id')
+        ->whereNumber('userId')
+        ->name('api.plane-schedules.remove-student');
+    Route::get('/{id}/students/{userId}/progress', [$c, 'progress'])
+        ->whereNumber('id')
+        ->whereNumber('userId')
+        ->name('api.plane-schedules.progress');
+    Route::post('/{id}/recalculate', [$c, 'recalculate'])
+        ->whereNumber('id')
+        ->name('api.plane-schedules.recalculate');
+});
+
+// Матрица расписания и предупреждения о пересечениях.
+Route::middleware('auth:sanctum')->prefix('schedule')->group(function () {
+    $c = ScheduleController::class;
+
+    Route::get('/matrix', [$c, 'matrix'])->name('api.schedule.matrix');
+    Route::get('/conflicts', [$c, 'conflicts'])->name('api.schedule.conflicts');
+    Route::get('/domains/{domainId}/conflicts', [$c, 'domainConflicts'])
+        ->whereNumber('domainId')
+        ->name('api.schedule.domain-conflicts');
+    Route::post('/sandbox/preview', [$c, 'sandboxPreview'])
+        ->name('api.schedule.sandbox.preview');
+    Route::post('/explain-slot', [$c, 'explainSlot'])
+        ->name('api.schedule.explain-slot');
 });
 
 // --- Курсы (контракт: docs/course-api-spec.md) ---
