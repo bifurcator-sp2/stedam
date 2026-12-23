@@ -3,20 +3,188 @@
 declare(strict_types=1);
 
 use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
+use App\Domain\Scheduling\ValueObjects\AvailabilityMode;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
+use App\Domain\Scheduling\ValueObjects\PeriodicityPeriod;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
 use App\Domain\Scheduling\ValueObjects\ScheduleRules;
 use App\Domain\Scheduling\ValueObjects\TimeWindow;
 use App\Domain\Scheduling\ValueObjects\Weekday;
 
-it('по умолчанию даёт Пн–Пт 08:00–14:00 и лимит 720 минут', function () {
+it('по умолчанию даёт Пн–Пт 08:00–14:00 и лимит 6 уроков в день', function () {
     $rules = ScheduleRules::defaultForDomain();
 
-    expect($rules->maxMinutesPerDay())->toBe(720)
+    expect($rules->maxMinutesPerDay())->toBe(0)
         ->and($rules->availability()->windowsFor(new LocalDate('2027-01-04'))[0]->toArray())
         ->toBe(['from' => '08:00', 'to' => '14:00'])
-        ->and($rules->availability()->windowsFor(new LocalDate('2027-01-02')))->toBe([]);
+        ->and($rules->availability()->windowsFor(new LocalDate('2027-01-02')))->toBe([])
+        ->and($rules->periodical()->enabled)->toBeTrue()
+        ->and($rules->periodical()->period)->toBe(PeriodicityPeriod::Week)
+        ->and($rules->periodical()->periodLength)->toBe(1)
+        ->and($rules->toArray()['periodical'])->toBe([
+            'enabled' => true,
+            'period' => 'week',
+            'periodLength' => 1,
+        ])
+        ->and($rules->maxLessonsPerDay())->toBe(6)
+        ->and($rules->maxLessonsPerWeek())->toBe(0)
+        ->and($rules->toArray()['limits'])->toBe([
+            'max_minutes_per_day' => 0,
+            'max_lessons_per_day' => 6,
+            'max_lessons_per_week' => 0,
+        ])
+        ->and($rules->availabilityMode())->toBe(AvailabilityMode::LessonsBreaks)
+        ->and($rules->lessonSchedule()?->weeks[0]->lessons[0]->duration)->toBe(40)
+        ->and($rules->lessonSchedule()?->weeks[0]->lessons[0]->breakAfter)->toBe(5);
+});
+
+it('разбирает лимиты домена и трактует 0 как отсутствие ограничения', function () {
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => [
+            'max_minutes_per_day' => 0,
+            'max_lessons_per_day' => 0,
+            'max_lessons_per_week' => 8,
+        ],
+    ]);
+
+    expect($rules->maxMinutesPerDay())->toBe(0)
+        ->and($rules->maxLessonsPerDay())->toBe(0)
+        ->and($rules->maxLessonsPerWeek())->toBe(8)
+        ->and($rules->toArray()['limits'])->toBe([
+            'max_minutes_per_day' => 0,
+            'max_lessons_per_day' => 0,
+            'max_lessons_per_week' => 8,
+        ]);
+
+    expect(fn () => ScheduleRules::fromArray(['version' => 1]))
+        ->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => [
+            'max_minutes_per_day' => 0,
+            'max_lessons_per_day' => 0,
+            'max_lessons_per_week' => 0,
+        ],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+});
+
+it('отвергает некорректные лимиты домена', function () {
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['max_minutes_per_day' => -1],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['max_minutes_per_day' => 1441],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['max_lessons_per_day' => -1],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['max_lessons_per_day' => 1.5],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['max_lessons_per_week' => -1],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['max_lessons_per_week' => '8'],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['extra' => 1],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+});
+
+it('разбирает настройки periodical и подставляет значения по умолчанию', function () {
+    $custom = ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => [
+            'enabled' => false,
+            'period' => 'month',
+            'periodLength' => 2,
+        ],
+        'limits' => ['max_lessons_per_day' => 4],
+    ]);
+
+    expect($custom->periodical()->enabled)->toBeFalse()
+        ->and($custom->periodical()->period)->toBe(PeriodicityPeriod::Month)
+        ->and($custom->periodical()->periodLength)->toBe(2)
+        ->and($custom->toArray()['periodical'])->toBe([
+            'enabled' => false,
+            'period' => 'month',
+            'periodLength' => 2,
+        ]);
+
+    $defaults = ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => ['period' => 'year'],
+        'limits' => ['max_lessons_per_day' => 4],
+    ]);
+
+    expect($defaults->periodical()->enabled)->toBeTrue()
+        ->and($defaults->periodical()->period)->toBe(PeriodicityPeriod::Year)
+        ->and($defaults->periodical()->periodLength)->toBe(1);
+
+    $missing = ScheduleRules::fromArray([
+        'version' => 1,
+        'limits' => ['max_lessons_per_day' => 4],
+    ]);
+
+    expect($missing->periodical()->toArray())->toBe([
+        'enabled' => true,
+        'period' => 'week',
+        'periodLength' => 1,
+    ]);
+});
+
+it('отвергает некорректные настройки periodical', function () {
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => 'week',
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => ['enabled' => 'yes'],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => ['period' => 'day'],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => ['periodLength' => 0],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => ['periodLength' => -1],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => ['periodLength' => 1.5],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'periodical' => ['enabled' => true, 'extra' => 1],
+    ]))->toThrow(InvalidScheduleConstraint::class);
 });
 
 it('разбирает правило домена v1: окна, исключения, лимит и предметы', function () {
@@ -83,6 +251,7 @@ it('разбирает диапазоны дат, конкретные даты 
         'unavailable_slots' => [
             ['date' => '2027-01-04', 'windows' => [['from' => '09:00', 'to' => '10:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 720],
     ]);
 
     $availability = $rules->availability();
@@ -119,6 +288,7 @@ it('исключение без windows открывает дату общими
         'exceptions' => [
             ['date' => '2027-01-02'],
         ],
+        'limits' => ['max_minutes_per_day' => 720],
     ]);
 
     expect($rules->availability()->windowsFor(new LocalDate('2027-01-02'))[0]->toArray())
@@ -133,6 +303,7 @@ it('запрет даты сильнее конкретного исключен
             ['date' => '2027-01-12', 'windows' => [['from' => '09:00', 'to' => '12:00']]],
         ],
         'unavailable_dates' => ['2027-01-12'],
+        'limits' => ['max_minutes_per_day' => 720],
     ]);
 
     expect($rules->availability()->windowsFor(new LocalDate('2027-01-12')))->toBe([]);
@@ -160,6 +331,118 @@ it('отвергает некорректные диапазоны и запре
     ]))->toThrow(InvalidScheduleConstraint::class);
 });
 
+it('разбирает режим lessons_breaks, weeks и авто-периодичность по числу недель', function () {
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'lessons_breaks',
+        'lesson_schedule' => [
+            'weekdays' => ['MO', 'WE'],
+            'weeks' => [
+                [
+                    'start_time' => '08:00',
+                    'lessons' => [
+                        ['duration' => 45, 'break' => 10],
+                        ['duration' => 45, 'break' => 5],
+                    ],
+                ],
+                [
+                    'start_time' => '09:00',
+                    'lessons' => [
+                        ['duration' => 60, 'break' => 0],
+                    ],
+                ],
+            ],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+        'periodical' => ['enabled' => true, 'period' => 'month', 'periodLength' => 1],
+    ]);
+
+    $slots = $rules->lessonSchedule()?->slotsFor(Weekday::Monday, 0) ?? [];
+
+    expect($rules->availabilityMode())->toBe(AvailabilityMode::LessonsBreaks)
+        ->and($rules->periodical()->period)->toBe(PeriodicityPeriod::Week)
+        ->and($rules->periodical()->periodLength)->toBe(2)
+        ->and($rules->lessonSchedule()?->weeks)->toHaveCount(2)
+        ->and($slots)->toHaveCount(2)
+        ->and($slots[0]->startMinute)->toBe(480)
+        ->and($slots[0]->endMinute)->toBe(525)
+        ->and($slots[1]->startMinute)->toBe(535)
+        ->and($slots[1]->endMinute)->toBe(580)
+        ->and($rules->lessonSchedule()?->slotsFor(Weekday::Tuesday, 0))->toBe([])
+        ->and($rules->lessonSchedule()?->slotsFor(Weekday::Monday, 1)[0]->toArray())
+        ->toBe(['from' => '09:00', 'to' => '10:00']);
+
+    expect(ScheduleRules::fromArray($rules->toArray())->toArray())->toBe($rules->toArray());
+});
+
+it('проверяет ограничения режимов доступности', function () {
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'lessons_breaks',
+        'limits' => ['max_lessons_per_day' => 6],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'lessons_breaks',
+        'lesson_schedule' => [
+            'weeks' => [[
+                'start_time' => '08:00',
+                'lessons' => [['duration' => 45, 'break' => 5]],
+            ]],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+        'periodical' => ['enabled' => false],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'windows',
+        'availability' => [
+            ['weekdays' => ['MO'], 'windows' => [['from' => '08:00', 'to' => '14:00']]],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+        'periodical' => ['enabled' => true, 'period' => 'week', 'periodLength' => 1],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'windows',
+        'lesson_schedule' => [
+            'weeks' => [[
+                'start_time' => '08:00',
+                'lessons' => [['duration' => 45, 'break' => 5]],
+            ]],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+        'periodical' => ['enabled' => false],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'lessons_breaks',
+        'lesson_schedule' => [
+            'weeks' => [[
+                'start_time' => '25:00',
+                'lessons' => [['duration' => 45, 'break' => 5]],
+            ]],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'lessons_breaks',
+        'lesson_schedule' => [
+            'weeks' => [[
+                'start_time' => '08:00',
+                'lessons' => [['duration' => 0, 'break' => 5]],
+            ]],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+});
+
 it('отвергает правило без version и с неизвестными полями', function () {
     expect(fn () => ScheduleRules::fromArray([
         'limits' => ['max_minutes_per_day' => 720],
@@ -168,6 +451,7 @@ it('отвергает правило без version и с неизвестны�
     expect(fn () => ScheduleRules::fromArray([
         'version' => 1,
         'mystery' => true,
+        'limits' => ['max_minutes_per_day' => 720],
     ]))->toThrow(InvalidScheduleConstraint::class);
 });
 
@@ -189,20 +473,19 @@ it('пустые правила плана — это отсутствие ог�
 it('разбирает правила плана v1 и считает лимит уроков', function () {
     $planRules = PlanRules::fromArray([
         'version' => 1,
-        'availability' => [
-            ['weekdays' => ['MO', 'WE'], 'windows' => [['from' => '16:00', 'to' => '20:00']]],
-        ],
         'exceptions' => [
+            ['date' => '2027-02-22', 'windows' => [['from' => '16:00', 'to' => '20:00']]],
             ['date' => '2027-02-23', 'windows' => []],
         ],
         'limits' => ['max_lessons_per_day' => 2],
     ]);
 
     expect($planRules->maxLessonsPerDay())->toBe(2)
-        ->and($planRules->availability()->windowsFor(new LocalDate('2027-02-22')))->toHaveCount(1)
-        ->and($planRules->availability()->windowsFor(new LocalDate('2027-02-23')))->toBe([])
-        ->and($planRules->availability()->windowsFor(new LocalDate('2027-02-24')))->toHaveCount(1)
-        ->and($planRules->availability()->windowsFor(new LocalDate('2027-02-25')))->toBe([])
+        ->and($planRules->exceptions()->windowsFor(new LocalDate('2027-02-22')))->toHaveCount(1)
+        ->and($planRules->exceptions()->windowsFor(new LocalDate('2027-02-23')))->toBe([])
+        // Недельной доступности плана больше нет: остальные даты не сужаются.
+        ->and($planRules->exceptions()->windowsFor(new LocalDate('2027-02-24')))->toBeNull()
+        ->and($planRules->exceptions()->windowsFor(new LocalDate('2027-02-25')))->toBeNull()
         ->and($planRules->isEmpty())->toBeFalse();
 });
 
@@ -290,6 +573,29 @@ it('разбирает и сериализует weeklyRhythm плана', funct
     expect($restored->toArray())->toBe($rules->toArray());
 });
 
+it('разрешает weeklyRhythm с днём недели без номеров уроков', function () {
+    $rules = PlanRules::fromArray([
+        'version' => 1,
+        'weeklyRhythm' => [
+            'MO' => [],
+            'TU' => [2],
+        ],
+    ]);
+
+    expect($rules->weeklyRhythm()->startsFor(Weekday::Monday))->toBe([])
+        ->and($rules->weeklyRhythm()->allows(Weekday::Monday, 1))->toBeTrue()
+        ->and($rules->weeklyRhythm()->allows(Weekday::Monday, 99))->toBeTrue()
+        ->and($rules->weeklyRhythm()->allows(Weekday::Tuesday, 2))->toBeTrue()
+        ->and($rules->weeklyRhythm()->allows(Weekday::Tuesday, 1))->toBeFalse()
+        ->and($rules->weeklyRhythm()->allows(Weekday::Wednesday, 1))->toBeFalse()
+        ->and($rules->toArray()['weeklyRhythm'])->toBe([
+            'MO' => [],
+            'TU' => [2],
+        ]);
+
+    expect(PlanRules::fromArray($rules->toArray())->toArray())->toBe($rules->toArray());
+});
+
 it('отвергает некорректный weeklyRhythm', function () {
     expect(fn () => PlanRules::fromArray([
         'version' => 1,
@@ -370,6 +676,13 @@ it('отвергает неизвестные поля правил плана',
     expect(fn () => PlanRules::fromArray([
         'version' => 1,
         'limits' => ['max_minutes_per_day' => 60],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+
+    expect(fn () => PlanRules::fromArray([
+        'version' => 1,
+        'availability' => [
+            ['weekdays' => ['MO'], 'windows' => [['from' => '10:00', 'to' => '12:00']]],
+        ],
     ]))->toThrow(InvalidScheduleConstraint::class);
 });
 

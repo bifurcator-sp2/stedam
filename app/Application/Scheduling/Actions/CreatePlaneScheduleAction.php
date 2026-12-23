@@ -137,7 +137,10 @@ final readonly class CreatePlaneScheduleAction
             // всегда, ритм — у неритмичных планов). Пересчитываем домен после
             // сохранения, чтобы date_to и уже созданные scheduled learns
             // существующих планов соответствовали новой раскладке.
-            if (!$rules->manualSchedules()->isEmpty() || $rules->hasWeeklyRhythm()) {
+            if (!$rules->manualSchedules()->isEmpty()
+                || $rules->hasWeeklyRhythm()
+                || $domain->rules()->periodical()->enabled
+            ) {
                 $this->rescheduler->reschedule($domain);
                 $saved = $this->plans->findById($saved->id())
                     ?? throw PlaneScheduleNotFound::withId($saved->id()->value);

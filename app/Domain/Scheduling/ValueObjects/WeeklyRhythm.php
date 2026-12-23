@@ -11,8 +11,10 @@ use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
  *
  * Объект вида {"MO": [3], "TU": [2]}: номер дня недели => допустимые
  * 1-based номера уроков дня, с которых может начинаться агрегат.
+ * Пустой массив {"MO": []} означает, что день разрешён без привязки к номеру
+ * урока: старт агрегата в этот день выбирается по остальным правилам.
  * Если ритмичность задана, автоматические агрегаты могут начинаться только
- * в этих позициях; дополнительная недельная ёмкость не заполняется.
+ * в разрешённых днях/позициях; дополнительная недельная ёмкость не заполняется.
  */
 final readonly class WeeklyRhythm
 {
@@ -70,10 +72,6 @@ final readonly class WeeklyRhythm
                 $numbers[] = $lessonNumber;
             }
 
-            if ($numbers === []) {
-                continue;
-            }
-
             sort($numbers, SORT_NUMERIC);
             $normalized[$weekday->value] = $numbers;
         }
@@ -95,11 +93,14 @@ final readonly class WeeklyRhythm
 
     public function allows(Weekday $weekday, int $lessonNumber): bool
     {
-        return in_array(
-            $lessonNumber,
-            $this->startsByWeekday[$weekday->value] ?? [],
-            true,
-        );
+        if (!array_key_exists($weekday->value, $this->startsByWeekday)) {
+            return false;
+        }
+
+        $starts = $this->startsByWeekday[$weekday->value];
+
+        // Пустой список — день разрешён, конкретный номер урока не фиксирован.
+        return $starts === [] || in_array($lessonNumber, $starts, true);
     }
 
     /**

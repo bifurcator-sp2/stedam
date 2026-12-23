@@ -15,6 +15,30 @@ uses()->beforeEach(function (): void {
     TestCase::prepareFakeDisks();
 })->in('Feature');
 
+if (!function_exists('legacyHourlyDomainRules')) {
+    /**
+     * Legacy-правила домена с окнами 08:00–14:00 и часовыми слотами.
+     */
+    function legacyHourlyDomainRules(
+        int $maxMinutesPerDay = 0,
+        int $maxLessonsPerDay = 6,
+        int $maxLessonsPerWeek = 0,
+    ): \App\Domain\Scheduling\ValueObjects\ScheduleRules {
+        return \App\Domain\Scheduling\ValueObjects\ScheduleRules::fromArray([
+            'version' => 1,
+            'availability' => [[
+                'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
+                'windows' => [['from' => '08:00', 'to' => '14:00']],
+            ]],
+            'limits' => [
+                'max_minutes_per_day' => $maxMinutesPerDay,
+                'max_lessons_per_day' => $maxLessonsPerDay,
+                'max_lessons_per_week' => $maxLessonsPerWeek,
+            ],
+        ]);
+    }
+}
+
 if (!function_exists('domainNow')) {
     /**
      * Фиксированный «сейчас» — 2025-01-01 12:00:00 UTC.

@@ -24,7 +24,7 @@ it('раскладывает уроки по порядку в пределах 
         new DateTimeImmutable('2026-12-17 00:00:00', $moscow),
         3,
         PlanRules::none(),
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -54,7 +54,7 @@ it('переносит хвост на следующие рабочие дни 
         new DateTimeImmutable('2026-12-18 00:00:00', $moscow),
         5,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -80,6 +80,7 @@ it('пересекает доступность домена с правилам
             'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
             'windows' => [['from' => '09:00', 'to' => '11:00']],
         ]],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
     $planRules = PlanRules::fromArray([
         'version' => 1,
@@ -121,7 +122,7 @@ it('учитывает исключение правил плана, закры�
         new DateTimeImmutable('2026-12-17 00:00:00', $moscow),
         3,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -218,7 +219,7 @@ it('учитывает занятость более ранних планов',
         new DateTimeImmutable('2026-12-17 00:00:00', $moscow),
         3,
         PlanRules::none(),
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
         $occupied,
@@ -245,6 +246,7 @@ it('выдаёт агрегат из двух уроков двумя сосед
             'weekdays' => ['MO'],
             'windows' => [['from' => '09:00', 'to' => '11:00']],
         ]],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
     $planRules = PlanRules::fromArray([
         'version' => 1,
@@ -280,6 +282,7 @@ it('переносит агрегат целиком, если в дне не х
             ['weekdays' => ['MO'], 'windows' => [['from' => '09:00', 'to' => '10:00']]],
             ['weekdays' => ['TU'], 'windows' => [['from' => '09:00', 'to' => '11:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
     $planRules = PlanRules::fromArray([
         'version' => 1,
@@ -319,7 +322,7 @@ it('учитывает минимальное расстояние в днях �
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         4,
         $dayRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -337,7 +340,7 @@ it('учитывает минимальное расстояние в днях �
         new DateTimeImmutable('2026-12-17 00:00:00', $moscow),
         2,
         $lessonRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -367,7 +370,7 @@ it('соблюдает min_lessons_between в часовых слотах', func
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         2,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -396,7 +399,7 @@ it('соблюдает недельную ёмкость по календарн
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         4,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -425,7 +428,7 @@ it('размещает поместившуюся часть последнег�
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         7,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -474,7 +477,7 @@ it('считает min_days_between по календарным дням, вкл
         new DateTimeImmutable('2026-12-25 00:00:00', $moscow),
         4,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -515,7 +518,7 @@ it('недельная ритмичность приоритетнее min_days_
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         2,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -553,7 +556,7 @@ it('размещает уроки только в ритмичные старт�
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         5,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -592,7 +595,7 @@ it('применяет ритм к началу агрегата, но не к �
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         4,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -611,15 +614,15 @@ it('применяет ритм к началу агрегата, но не к �
     ]);
 });
 
-it('считает номер урока ритма по сетке домена, а не по доступности плана', function () {
+it('считает номер урока ритма по сетке домена, а не по окнам плана', function () {
     $planner = new CoursePlanner(new SchedulePlanner(WorkingCalendar::default()));
     $tz = new Timezone('Europe/Moscow');
     $moscow = new DateTimeZone('Europe/Moscow');
 
     $planRules = PlanRules::fromArray([
         'version' => 1,
-        'availability' => [[
-            'weekdays' => ['MO'],
+        'exceptions' => [[
+            'date' => '2026-12-21',
             'windows' => [['from' => '10:00', 'to' => '14:00']],
         ]],
         'weeklyRhythm' => [
@@ -632,7 +635,7 @@ it('считает номер урока ритма по сетке домена
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         1,
         $planRules,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -654,7 +657,7 @@ it('применяет мягкие предпочтения позиции в �
             'version' => 1,
             'preferences' => ['day_position' => ['value' => 1.0, 'weight' => 1.0]],
         ]),
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -667,7 +670,7 @@ it('применяет мягкие предпочтения позиции в �
             'version' => 1,
             'preferences' => ['week_position' => ['value' => 1.0, 'weight' => 1.0]],
         ]),
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -690,6 +693,7 @@ it('падает по горизонту, если уроки не помеща�
             'weekdays' => ['MO'],
             'windows' => [['from' => '09:00', 'to' => '10:00']],
         ]],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     expect(fn () => $planner->plan(
@@ -710,10 +714,10 @@ it('отвергает пустой курс и слишком короткую 
     $tz = new Timezone('Europe/Moscow');
     $start = new DateTimeImmutable('2026-12-17 00:00:00', new DateTimeZone('Europe/Moscow'));
 
-    expect(fn () => $planner->plan([], $start, 1, PlanRules::none(), ScheduleRules::defaultForDomain(), PlanObject::course(7), $tz))
+    expect(fn () => $planner->plan([], $start, 1, PlanRules::none(), legacyHourlyDomainRules(), PlanObject::course(7), $tz))
         ->toThrow(InvalidPlan::class);
 
-    expect(fn () => $planner->plan([1, 2], $start, 1, PlanRules::none(), ScheduleRules::defaultForDomain(), PlanObject::course(7), $tz))
+    expect(fn () => $planner->plan([1, 2], $start, 1, PlanRules::none(), legacyHourlyDomainRules(), PlanObject::course(7), $tz))
         ->toThrow(InvalidPlan::class);
 });
 
@@ -732,7 +736,7 @@ it('возвращает comments о ручных постановках и не
                 '7:1' => '2026-12-21T10:00:00+03:00',
             ],
         ]),
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
         manualStarts: [
@@ -758,7 +762,7 @@ it('возвращает comments о ручных постановках и не
                 'TU' => [2],
             ],
         ]),
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
@@ -772,6 +776,34 @@ it('возвращает comments о ручных постановках и не
         ->toContain('свободная недельная ёмкость вне ритма не заполняется');
 });
 
+it('выбирает старт урока в разрешённый день по остальным правилам', function () {
+    $planner = new CoursePlanner(new SchedulePlanner(WorkingCalendar::default()));
+    $tz = new Timezone('Europe/Moscow');
+    $moscow = new DateTimeZone('Europe/Moscow');
+
+    $schedule = $planner->plan(
+        [1, 2],
+        new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
+        2,
+        PlanRules::fromArray([
+            'version' => 1,
+            'weeklyRhythm' => [
+                'MO' => [],
+            ],
+        ]),
+        legacyHourlyDomainRules(720, 1, 0),
+        PlanObject::course(7),
+        $tz,
+    );
+
+    $starts = array_map(
+        static fn ($o): string => $o->interval->start->setTimezone($moscow)->format('Y-m-d H:i'),
+        $schedule->occurrences(),
+    );
+
+    expect($starts)->toBe(['2026-12-21 08:00', '2026-12-28 08:00']);
+});
+
 it('не добавляет comments для плана без особых правил', function () {
     $planner = new CoursePlanner(new SchedulePlanner(WorkingCalendar::default()));
     $tz = new Timezone('Europe/Moscow');
@@ -782,10 +814,87 @@ it('не добавляет comments для плана без особых пр�
         new DateTimeImmutable('2026-12-21 00:00:00', $moscow),
         2,
         PlanRules::none(),
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanObject::course(7),
         $tz,
     );
 
     expect($schedule->comments())->toBe([]);
+});
+
+it('учитывает доменный лимит уроков в день', function () {
+    $planner = new CoursePlanner(new SchedulePlanner(WorkingCalendar::default()));
+    $tz = new Timezone('Europe/Moscow');
+    $moscow = new DateTimeZone('Europe/Moscow');
+
+    $schedule = $planner->plan(
+        [1, 2, 3, 4, 5],
+        new DateTimeImmutable('2026-12-17 00:00:00', $moscow),
+        5,
+        PlanRules::none(),
+        legacyHourlyDomainRules(720, 2, 0),
+        PlanObject::course(7),
+        $tz,
+    );
+
+    $dates = array_map(
+        static fn ($o): string => $o->interval->start->setTimezone($moscow)->format('Y-m-d'),
+        $schedule->occurrences(),
+    );
+
+    expect($dates)->toBe(['2026-12-17', '2026-12-17', '2026-12-18', '2026-12-18', '2026-12-21']);
+});
+
+it('учитывает доменный лимит уроков в неделю', function () {
+    $planner = new CoursePlanner(new SchedulePlanner(WorkingCalendar::default()));
+    $tz = new Timezone('Europe/Moscow');
+    $moscow = new DateTimeZone('Europe/Moscow');
+
+    $schedule = $planner->plan(
+        [1, 2, 3],
+        new DateTimeImmutable('2026-12-17 00:00:00', $moscow),
+        3,
+        PlanRules::none(),
+        legacyHourlyDomainRules(720, 0, 2),
+        PlanObject::course(7),
+        $tz,
+    );
+
+    $dates = array_map(
+        static fn ($o): string => $o->interval->start->setTimezone($moscow)->format('Y-m-d'),
+        $schedule->occurrences(),
+    );
+
+    expect($dates)->toBe(['2026-12-17', '2026-12-17', '2026-12-21']);
+});
+
+it('учитывает занятые уроки других планов в доменных лимитах', function () {
+    $planner = new CoursePlanner(new SchedulePlanner(WorkingCalendar::default()));
+    $tz = new Timezone('Europe/Moscow');
+    $moscow = new DateTimeZone('Europe/Moscow');
+
+    $occupied = [
+        new TimeInterval(
+            new DateTimeImmutable('2026-12-17 08:00:00', $moscow),
+            new DateTimeImmutable('2026-12-17 09:00:00', $moscow),
+        ),
+        new TimeInterval(
+            new DateTimeImmutable('2026-12-17 09:00:00', $moscow),
+            new DateTimeImmutable('2026-12-17 10:00:00', $moscow),
+        ),
+    ];
+
+    $schedule = $planner->plan(
+        [1],
+        new DateTimeImmutable('2026-12-17 00:00:00', $moscow),
+        1,
+        PlanRules::none(),
+        legacyHourlyDomainRules(720, 0, 2),
+        PlanObject::course(7),
+        $tz,
+        $occupied,
+    );
+
+    expect($schedule->occurrences()[0]->interval->start->setTimezone($moscow)->format('Y-m-d H:i'))
+        ->toBe('2026-12-21 08:00');
 });

@@ -13,6 +13,7 @@ use App\Application\Scheduling\DTOs\ScheduleMatrixSlot;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleUserRepositoryInterface;
 use App\Application\Scheduling\Services\DomainScheduleCalculator;
+use App\Application\Scheduling\Support\ScheduleSlotConflict;
 use App\Domain\LearningDomains\Exceptions\LearnDomainNotFound;
 use App\Domain\LearningDomains\ValueObjects\LearnDomainId;
 use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
@@ -78,7 +79,7 @@ final readonly class GetScheduleMatrixQuery
                 );
             }
 
-            /** @var array<string, list<array{planId: int, lesson: PlannedLesson, plan: \App\Domain\Scheduling\Entities\PlaneSchedule}>> $byDate */
+            /** @var array<string, list<array{planId: int, lesson: PlannedLesson, lessonNumber: int, plan: \App\Domain\Scheduling\Entities\PlaneSchedule}>> $byDate */
             $byDate = [];
 
             foreach ($plans as $plan) {
@@ -91,11 +92,12 @@ final readonly class GetScheduleMatrixQuery
                     continue;
                 }
 
-                foreach ($planned->occurrences() as $occurrence) {
+                foreach ($planned->occurrences() as $lessonIndex => $occurrence) {
                     $local = $occurrence->interval->start->setTimezone($timezone);
                     $byDate[$local->format('Y-m-d')][] = [
                         'planId' => $planId->value,
                         'lesson' => $occurrence,
+                        'lessonNumber' => $lessonIndex + 1,
                         'plan' => $plan,
                     ];
                 }
@@ -106,7 +108,7 @@ final readonly class GetScheduleMatrixQuery
             foreach ($days as $day) {
                 $dayEntries = $byDate[$day->value] ?? [];
 
-                /** @var array<string, list<array{planId: int, lesson: PlannedLesson, plan: \App\Domain\Scheduling\Entities\PlaneSchedule}>> $bySlot */
+                /** @var array<string, list<array{planId: int, lesson: PlannedLesson, lessonNumber: int, plan: \App\Domain\Scheduling\Entities\PlaneSchedule}>> $bySlot */
                 $bySlot = [];
                 foreach ($dayEntries as $entry) {
                     $localStart = $entry['lesson']->interval->start->setTimezone($timezone);
@@ -129,6 +131,7 @@ final readonly class GetScheduleMatrixQuery
                     $end = $firstLesson->interval->end;
 
                     $matrixEntries = [];
+                    $labels = [];
                     foreach ($entries as $entry) {
                         $plan = $entry['plan'];
                         $matrixEntries[] = new ScheduleMatrixEntry(
@@ -138,6 +141,11 @@ final readonly class GetScheduleMatrixQuery
                             objectId: $plan->object()->objectId,
                             studentIds: $studentsByPlan[$entry['planId']] ?? [],
                         );
+                        $labels[] = sprintf(
+                            'курс #%d — урок %d',
+                            $plan->object()->objectId,
+                            $entry['lessonNumber'],
+                        );
                     }
 
                     $slots[] = new ScheduleMatrixSlot(
@@ -146,6 +154,7 @@ final readonly class GetScheduleMatrixQuery
                         start: $start,
                         end: $end,
                         entries: $matrixEntries,
+                        conflict: ScheduleSlotConflict::describe($labels),
                     );
                 }
 

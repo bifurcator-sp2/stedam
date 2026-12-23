@@ -18,7 +18,7 @@ it('по умолчанию выдаёт 6 часовых слотов будн�
     $result = $planner->slotsFor(
         new LocalDate('2026-12-17'),
         $tz,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanRules::none(),
         PlanObject::course(1),
     );
@@ -38,6 +38,7 @@ it('пересекает базовый календарь с правилом �
         'availability' => [
             ['weekdays' => ['TH'], 'windows' => [['from' => '09:00', 'to' => '12:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $result = $planner->slotsFor(
@@ -53,28 +54,29 @@ it('пересекает базовый календарь с правилом �
         ->and($result->slots()[2]->start->setTimezone($tz->toDateTimeZone())->format('H:i'))->toBe('11:00');
 });
 
-it('правила плана сужает окна и может закрыть день', function () {
+it('исключения плана сужают окна и могут закрыть день', function () {
     $planner = new SchedulePlanner(WorkingCalendar::default());
     $tz = new Timezone('Europe/Moscow');
 
     $planRules = PlanRules::fromArray([
         'version' => 1,
-        'availability' => [
-            ['weekdays' => ['MO'], 'windows' => [['from' => '10:00', 'to' => '12:00']]],
+        'exceptions' => [
+            ['date' => '2026-12-21', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
+            ['date' => '2026-12-17', 'windows' => []],
         ],
     ]);
 
     $monday = $planner->slotsFor(
         new LocalDate('2026-12-21'),
         $tz,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         $planRules,
         PlanObject::course(1),
     );
     $thursday = $planner->slotsFor(
         new LocalDate('2026-12-17'),
         $tz,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         $planRules,
         PlanObject::course(1),
     );
@@ -91,6 +93,7 @@ it('запрещённая дата закрывает конкретный де
     $rules = ScheduleRules::fromArray([
         'version' => 1,
         'unavailable_dates' => ['2026-12-17'],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $result = $planner->slotsFor(
@@ -114,6 +117,7 @@ it('пустой windows исключения ничего не добавляе
             ['weekdays' => ['TH'], 'windows' => [['from' => '09:00', 'to' => '11:00']]],
         ],
         'exceptions' => [['date' => '2026-12-17', 'windows' => []]],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $result = $planner->slotsFor(
@@ -157,6 +161,33 @@ it('учитывает дневную ёмкость домена вместе �
         ->and($result->slots()[1]->start->setTimezone($moscow)->format('H:i'))->toBe('10:00');
 });
 
+it('не ограничивает день по минутам, если max_minutes_per_day равен 0', function () {
+    $planner = new SchedulePlanner(WorkingCalendar::default());
+    $tz = new Timezone('Europe/Moscow');
+
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'availability' => [[
+            'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
+            'windows' => [['from' => '08:00', 'to' => '20:00']],
+        ]],
+        'limits' => [
+            'max_minutes_per_day' => 0,
+            'max_lessons_per_day' => 100,
+        ],
+    ]);
+
+    $result = $planner->slotsFor(
+        new LocalDate('2026-12-17'),
+        $tz,
+        $rules,
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+
+    expect($result->slots())->toHaveCount(12);
+});
+
 it('не отдаёт слоты раньше date_from', function () {
     $planner = new SchedulePlanner(WorkingCalendar::default());
     $tz = new Timezone('Europe/Moscow');
@@ -165,7 +196,7 @@ it('не отдаёт слоты раньше date_from', function () {
     $result = $planner->slotsFor(
         new LocalDate('2026-12-17'),
         $tz,
-        ScheduleRules::defaultForDomain(),
+        legacyHourlyDomainRules(),
         PlanRules::none(),
         PlanObject::course(1),
         notBefore: new DateTimeImmutable('2026-12-17 10:30:00', $moscow),
@@ -188,6 +219,7 @@ it('предметное правило ограничивает окна', func
             'weekdays' => ['MO'],
             'windows' => [['from' => '09:00', 'to' => '11:00']],
         ]],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $target = $planner->slotsFor(
@@ -233,6 +265,7 @@ it('применяет доступные диапазоны дат, конкр�
         'unavailable_slots' => [
             ['date' => '2026-12-21', 'windows' => [['from' => '10:00', 'to' => '11:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $monday = $planner->slotsFor(new LocalDate('2026-12-21'), $tz, $rules, PlanRules::none(), PlanObject::course(1));
@@ -265,6 +298,7 @@ it('конкретный слот открывает выходной, но то
         'exceptions' => [
             ['date' => '2026-12-19', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $saturday = $planner->slotsFor(new LocalDate('2026-12-19'), $tz, $rules, PlanRules::none(), PlanObject::course(1));
@@ -291,6 +325,7 @@ it('праздник закрыт без явного разрешения да�
         'availability' => [
             ['weekdays' => ['MO', 'SU'], 'windows' => [['from' => '09:00', 'to' => '11:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $openRules = ScheduleRules::fromArray([
@@ -301,6 +336,7 @@ it('праздник закрыт без явного разрешения да�
         'exceptions' => [
             ['date' => '2026-12-20', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $closedHoliday = $planner->slotsFor(new LocalDate('2026-12-21'), $tz, $closedRules, PlanRules::none(), PlanObject::course(1));
@@ -324,6 +360,7 @@ it('явное недельное правило открывает выходн
         'availability' => [
             ['weekdays' => ['SA'], 'windows' => [['from' => '21:00', 'to' => '23:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $result = $planner->slotsFor(new LocalDate('2026-12-19'), $tz, $rules, PlanRules::none(), PlanObject::course(1));
@@ -343,6 +380,7 @@ it('запрещённые слоты сильнее разрешения даж
         'unavailable_slots' => [
             ['date' => '2026-12-17', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
         ],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $result = $planner->slotsFor(
@@ -359,4 +397,132 @@ it('запрещённые слоты сильнее разрешения даж
     );
 
     expect($starts)->toBe(['08:00', '09:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00']);
+});
+
+it('берёт слоты из расписания уроков и перерывов', function () {
+    $planner = new SchedulePlanner(WorkingCalendar::default());
+    $tz = new Timezone('Europe/Moscow');
+    $moscow = new DateTimeZone('Europe/Moscow');
+
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'lessons_breaks',
+        'lesson_schedule' => [
+            'weekdays' => ['MO'],
+            'weeks' => [[
+                'start_time' => '08:00',
+                'lessons' => [
+                    ['duration' => 45, 'break' => 10],
+                    ['duration' => 45, 'break' => 5],
+                ],
+            ]],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+        'periodical' => ['enabled' => true, 'period' => 'week', 'periodLength' => 1],
+    ]);
+
+    $monday = $planner->slotsFor(
+        new LocalDate('2026-12-21'),
+        $tz,
+        $rules,
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+    $tuesday = $planner->slotsFor(
+        new LocalDate('2026-12-22'),
+        $tz,
+        $rules,
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+
+    $starts = array_map(
+        static fn ($slot): string => $slot->start->setTimezone($moscow)->format('H:i'),
+        $monday->slots(),
+    );
+
+    expect($monday->slots())->toHaveCount(2)
+        ->and($starts)->toBe(['08:00', '08:55'])
+        ->and($monday->slots()[0]->minutes())->toBe(45)
+        ->and($monday->slots()[1]->minutes())->toBe(45)
+        ->and($tuesday->slots())->toBe([]);
+});
+
+it('для legacy периодичного домена выводит уроки по 40 минут и перерыв 5', function () {
+    $planner = new SchedulePlanner(WorkingCalendar::default());
+    $tz = new Timezone('Europe/Moscow');
+    $moscow = new DateTimeZone('Europe/Moscow');
+
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'availability' => [
+            ['weekdays' => ['TH'], 'windows' => [['from' => '08:00', 'to' => '10:00']]],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+        'periodical' => ['enabled' => true, 'period' => 'week', 'periodLength' => 1],
+    ]);
+
+    $result = $planner->slotsFor(
+        new LocalDate('2026-12-17'),
+        $tz,
+        $rules,
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+
+    $starts = array_map(
+        static fn ($slot): string => $slot->start->setTimezone($moscow)->format('H:i'),
+        $result->slots(),
+    );
+
+    expect($result->slots())->toHaveCount(2)
+        ->and($starts)->toBe(['08:00', '08:45'])
+        ->and($result->slots()[0]->minutes())->toBe(40)
+        ->and($result->slots()[1]->minutes())->toBe(40);
+});
+
+it('в режиме windows делит окно на уроки от 30 до 60 минут', function () {
+    $planner = new SchedulePlanner(WorkingCalendar::default());
+    $tz = new Timezone('Europe/Moscow');
+    $moscow = new DateTimeZone('Europe/Moscow');
+
+    $makeRules = static fn (string $to): ScheduleRules => ScheduleRules::fromArray([
+        'version' => 1,
+        'availability_mode' => 'windows',
+        'availability' => [
+            ['weekdays' => ['TH'], 'windows' => [['from' => '09:00', 'to' => $to]]],
+        ],
+        'limits' => ['max_lessons_per_day' => 10],
+        'periodical' => ['enabled' => false],
+    ]);
+
+    $hour = $planner->slotsFor(
+        new LocalDate('2026-12-17'),
+        $tz,
+        $makeRules('10:00'),
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+    $fortyFive = $planner->slotsFor(
+        new LocalDate('2026-12-17'),
+        $tz,
+        $makeRules('09:45'),
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+    $tooShort = $planner->slotsFor(
+        new LocalDate('2026-12-17'),
+        $tz,
+        $makeRules('09:20'),
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+
+    expect($hour->slots())->toHaveCount(2)
+        ->and($hour->slots()[0]->start->setTimezone($moscow)->format('H:i'))->toBe('09:00')
+        ->and($hour->slots()[1]->start->setTimezone($moscow)->format('H:i'))->toBe('09:30')
+        ->and($hour->slots()[0]->minutes())->toBe(30)
+        ->and($fortyFive->slots())->toHaveCount(1)
+        ->and($fortyFive->slots()[0]->minutes())->toBe(45)
+        ->and($tooShort->slots())->toBe([]);
 });

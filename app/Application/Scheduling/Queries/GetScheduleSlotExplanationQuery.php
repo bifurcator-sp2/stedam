@@ -295,20 +295,7 @@ final readonly class GetScheduleSlotExplanationQuery
         ScheduleTrace $trace,
         array $relevantBlocks,
     ): array {
-        return [
-            'summary' => "Урок №{$lessonNumber} размещён автоматически в слоте {$slot->startLocal}–{$slot->endLocal}, но подробная трасса этого размещения не найдена.",
-            'steps' => [
-                "Урок №{$lessonNumber} не указан как ручной.",
-                'Планировщик не вернул трассу автоматического блока для этого урока.',
-            ],
-            'algorithm' => [
-                'manual_starts' => $trace->manualStarts(),
-                'blocks' => array_map(
-                    static fn (BlockSearchTrace $block): array => $block->toArray(),
-                    $relevantBlocks,
-                ),
-            ],
-        ];
+        return $this->emptyExplanation();
     }
 
     /**
@@ -318,20 +305,20 @@ final readonly class GetScheduleSlotExplanationQuery
         ScheduleSandboxEntry $entry,
         ScheduleSandboxSlot $slot,
     ): array {
-        if ($entry->manual) {
-            return [
-                'summary' => "Урок №{$entry->lessonNumber} закреплён ручной постановкой в слоте {$slot->startLocal}–{$slot->endLocal}.",
-                'steps' => ['Подробная трасса этого плана недоступна.'],
-                'algorithm' => [
-                    'manual_starts' => [],
-                    'blocks' => [],
-                ],
-            ];
-        }
+        return $this->emptyExplanation();
+    }
 
+    /**
+     * Формальный пустой ответ: содержательной трассы нет, фронт сам
+     * показывает, что урок установлен согласно расписанию без сложностей.
+     *
+     * @return array{summary: string, steps: list<string>, algorithm: array<string, mixed>}
+     */
+    private function emptyExplanation(): array
+    {
         return [
-            'summary' => "Урок №{$entry->lessonNumber} размещён в слоте {$slot->startLocal}–{$slot->endLocal}, но подробная трасса этого плана недоступна.",
-            'steps' => ['Подробная трасса этого плана недоступна.'],
+            'summary' => '',
+            'steps' => [],
             'algorithm' => [
                 'manual_starts' => [],
                 'blocks' => [],

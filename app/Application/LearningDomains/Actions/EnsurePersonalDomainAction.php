@@ -47,10 +47,12 @@ final readonly class EnsurePersonalDomainAction
                     )),
                     timezone: new Timezone((string) config('app.timezone', 'UTC')),
                     now: $this->clock->now(),
-                    rules: ScheduleRules::defaultForDomain((int) config(
-                        'learning_domains.defaults.max_minutes_per_day',
-                        720,
-                    )),
+                    rules: ScheduleRules::defaultForDomain(
+                        maxLessonsPerDay: (int) config(
+                            'learning_domains.defaults.max_lessons_per_day',
+                            6,
+                        ),
+                    ),
                 );
 
                 return $this->domains->save($domain);

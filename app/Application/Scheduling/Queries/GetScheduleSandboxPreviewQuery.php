@@ -14,6 +14,7 @@ use App\Application\Scheduling\DTOs\ScheduleTraceCollection;
 use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Services\DomainScheduleCalculator;
+use App\Application\Scheduling\Support\ScheduleSlotConflict;
 use App\Domain\LearningDomains\Entities\LearnDomain;
 use App\Domain\Scheduling\Exceptions\InvalidPlan;
 use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
@@ -210,48 +211,108 @@ final readonly class GetScheduleSandboxPreviewQuery
             return $results;
         };
 
-        // 1. Реальные ритмичные планы.
-        $realSchedules = $this->calculator->planAll(
-            $domain,
-            null,
-            $virtualManualIntervals,
-            $traces,
-            static fn ($plan): bool => $plan->rules()->hasWeeklyRhythm(),
-        );
-        foreach ($realSchedules as $planId => $planned) {
-            $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
-            foreach ($planned->occurrences() as $occurrence) {
-                if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
+        if ($domainRules->periodical()->enabled) {
+            // Периодичный домен: каждый план штампуется своим эталоном цикла
+            // независимо от других планов. Совпавшие слоты разных курсов не
+            // разводятся, а остаются в расписании и получают conflict.
+            $periodicRealSchedules = $this->calculator->planPeriodicAll($domain);
+
+            foreach ($periodicRealSchedules as $planned) {
+                foreach ($planned->occurrences() as $occurrence) {
                     $autoOccupied[] = $occurrence->interval;
                 }
             }
-        }
 
-        // 2. Виртуальные ритмичные планы — после реальных ритмичных, но до
-        //    неритмичных планов любого происхождения.
-        $virtualResults = $planVirtualGroup($rhythmicVirtualPlans);
+            $virtualResults = [];
+            $virtualOrder = array_merge($rhythmicVirtualPlans, $regularVirtualPlans);
 
-        // 3. Реальные неритмичные планы уступают всем ритмичным.
-        $realRegularSchedules = $this->calculator->planAll(
-            $domain,
-            null,
-            $virtualManualIntervals,
-            $traces,
-            static fn ($plan): bool => !$plan->rules()->hasWeeklyRhythm(),
-            $autoOccupied,
-        );
-        $realSchedules += $realRegularSchedules;
-        foreach ($realRegularSchedules as $planId => $planned) {
-            $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
-            foreach ($planned->occurrences() as $occurrence) {
-                if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
+            foreach ($virtualOrder as $entry) {
+                $virtualIndex = $entry['index'];
+                $virtualPlan = $entry['plan'];
+                $planObject = new PlanObject(self::VIRTUAL_OBJECT, $virtualIndex + 1);
+
+                try {
+                    $plannedByKey = $this->calculator->planPeriodicDescriptors(
+                        $domain,
+                        [[
+                            'key' => $virtualPlan->key,
+                            'object' => $planObject,
+                            'dateFrom' => $virtualPlan->dateFrom,
+                            'rules' => $virtualPlan->rules,
+                            'lessonIds' => range(1, $virtualPlan->lessonsCount),
+                        ]],
+                    );
+                    $planned = $plannedByKey[$virtualPlan->key]
+                        ?? throw new LogicException(
+                            "Periodic virtual schedule is missing for plan {$virtualPlan->key}"
+                        );
+                } catch (InvalidPlan $exception) {
+                    if (($virtualManualStarts[$virtualPlan->key] ?? []) !== []) {
+                        throw $exception;
+                    }
+
+                    $virtualResults[$virtualIndex] = [
+                        'planned' => null,
+                        'error' => $exception->getMessage(),
+                    ];
+                    continue;
+                }
+
+                foreach ($planned->occurrences() as $occurrence) {
                     $autoOccupied[] = $occurrence->interval;
                 }
-            }
-        }
 
-        // 4. Виртуальные неритмичные планы — последними.
-        $virtualResults += $planVirtualGroup($regularVirtualPlans);
+                $virtualResults[$virtualIndex] = [
+                    'planned' => $planned,
+                    'error' => null,
+                ];
+            }
+
+            $realSchedules = $periodicRealSchedules;
+        } else {
+            // 1. Реальные ритмичные планы.
+            $realSchedules = $this->calculator->planAll(
+                $domain,
+                null,
+                $virtualManualIntervals,
+                $traces,
+                static fn ($plan): bool => $plan->rules()->hasWeeklyRhythm(),
+            );
+            foreach ($realSchedules as $planId => $planned) {
+                $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
+                foreach ($planned->occurrences() as $occurrence) {
+                    if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
+                        $autoOccupied[] = $occurrence->interval;
+                    }
+                }
+            }
+
+            // 2. Виртуальные ритмичные планы — после реальных ритмичных, но до
+            //    неритмичных планов любого происхождения.
+            $virtualResults = $planVirtualGroup($rhythmicVirtualPlans);
+
+            // 3. Реальные неритмичные планы уступают всем ритмичным.
+            $realRegularSchedules = $this->calculator->planAll(
+                $domain,
+                null,
+                $virtualManualIntervals,
+                $traces,
+                static fn ($plan): bool => !$plan->rules()->hasWeeklyRhythm(),
+                $autoOccupied,
+            );
+            $realSchedules += $realRegularSchedules;
+            foreach ($realRegularSchedules as $planId => $planned) {
+                $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
+                foreach ($planned->occurrences() as $occurrence) {
+                    if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
+                        $autoOccupied[] = $occurrence->interval;
+                    }
+                }
+            }
+
+            // 4. Виртуальные неритмичные планы — последними.
+            $virtualResults += $planVirtualGroup($regularVirtualPlans);
+        }
 
         $occupiedForView = array_merge($allManualIntervals, $autoOccupied);
 
@@ -259,6 +320,11 @@ final readonly class GetScheduleSandboxPreviewQuery
         $entriesByDate = [];
         /** @var list<string> $comments */
         $comments = [];
+        /** @var array<string, string> $virtualPlanTitles */
+        $virtualPlanTitles = [];
+        foreach ($virtualPlans as $virtualPlan) {
+            $virtualPlanTitles[$virtualPlan->key] = $virtualPlan->title;
+        }
         /** @var array<int, TimeInterval> $intervalsByStart */
         $intervalsByStart = [];
         /** @var array<int, ?string> $courseTitles */
@@ -415,12 +481,28 @@ final readonly class GetScheduleSandboxPreviewQuery
                         <=> ($b->kind === 'background' ? 0 : 1),
                 );
 
+                $labels = array_map(
+                    static function (ScheduleSandboxEntry $entry) use ($virtualPlanTitles): string {
+                        if ($entry->kind === 'background') {
+                            $title = $entry->courseTitle
+                                ?? ('Курс #' . ($entry->objectId ?? '?'));
+                        } else {
+                            $title = $virtualPlanTitles[$entry->planKey ?? '']
+                                ?? ('Курс ' . ($entry->planKey ?? '?'));
+                        }
+
+                        return $title . ' — урок ' . $entry->lessonNumber;
+                    },
+                    $entries,
+                );
+
                 $slots[] = new ScheduleSandboxSlot(
                     startLocal: $interval->start->setTimezone($tz)->format('H:i'),
                     endLocal: $interval->end->setTimezone($tz)->format('H:i'),
                     start: $interval->start,
                     end: $interval->end,
                     entries: $entries,
+                    conflict: ScheduleSlotConflict::describe($labels),
                 );
             }
 

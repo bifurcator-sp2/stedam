@@ -20,7 +20,7 @@ it('читает правила по умолчанию personal-домена и
     $domain = app(LearnDomainRepositoryInterface::class)
         ->findPersonalByUser(new UserId($user->id));
 
-    expect($domain->rules()->maxMinutesPerDay())->toBe(720);
+    expect($domain->rules()->maxLessonsPerDay())->toBe(6);
 });
 
 it('сохраняет план с rules, находит пересечение и читает обратно', function () {

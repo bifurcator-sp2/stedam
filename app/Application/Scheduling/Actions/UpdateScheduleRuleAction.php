@@ -28,7 +28,8 @@ use App\Domain\Scheduling\ValueObjects\ScheduleRules;
  * docs/scheduler.md §2.3.4, §2.6, S6).
  *
  * personal — только владелец; group.teacher — владелец и его начальники по
- * цепочке. Лимит max_minutes_per_day не может превышать 720 минут.
+ * цепочке. Обязателен хотя бы один активный лимит (больше 0); лимит
+ * max_minutes_per_day не может превышать 720 минут (0 — без ограничения).
  * Изменение правила запускает перепланирование домена и уведомления.
  */
 final readonly class UpdateScheduleRuleAction
@@ -72,6 +73,20 @@ final readonly class UpdateScheduleRuleAction
             $updated = $domain->changeRules($rules, $now);
             $this->domains->save($updated);
 
+            if ($rules->periodical()->enabled) {
+                foreach ($this->plans->listActiveByDomain($domainId) as $plan) {
+                    $planRules = $plan->rules();
+
+                    if ($planRules->manualSchedules()->isEmpty()) {
+                        continue;
+                    }
+
+                    $this->plans->save(
+                        $plan->changeRules($planRules->withoutManualSchedules(), $now),
+                    );
+                }
+            }
+
             $changed = $this->changedPlanIds($this->rescheduler->reschedule($updated));
             $this->conflicts->notifyNew($updated, $conflictsBefore);
 
@@ -87,9 +102,9 @@ final readonly class UpdateScheduleRuleAction
     {
         $max = $rules->maxMinutesPerDay();
 
-        if ($max === null || $max > self::MAX_MINUTES_PER_DAY) {
+        if ($max !== null && $max > self::MAX_MINUTES_PER_DAY) {
             throw new InvalidScheduleConstraint(
-                'max_minutes_per_day must be set and not exceed 720 minutes',
+                'max_minutes_per_day must not exceed 720 minutes',
             );
         }
     }

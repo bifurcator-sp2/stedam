@@ -15,7 +15,8 @@ it('создаёт personal-домен и правила по умолчанию
         ->and($domain->type())->toBe(DomainType::Personal)
         ->and($domain->userId()->value)->toBe(1)
         ->and($domain->timezone()->value)->toBe(config('app.timezone'))
-        ->and($domain->rules()->maxMinutesPerDay())->toBe(720)
+        ->and($domain->rules()->maxMinutesPerDay())->toBe(0)
+        ->and($domain->rules()->maxLessonsPerDay())->toBe(6)
         ->and($scene->transaction->calls)->toBe(1);
 });
 
@@ -29,7 +30,7 @@ it('повторный вызов не создаёт второй personal-до
         ->and(count($scene->domains->domains))->toBe(1)
         ->and($scene->domains->saveCalls)->toBe(1);
 
-    expect($second->rules()->maxMinutesPerDay())->toBe(720);
+    expect($second->rules()->maxLessonsPerDay())->toBe(6);
 });
 
 it('создаёт group.teacher-домен и правила по умолчанию', function () {
@@ -39,7 +40,7 @@ it('создаёт group.teacher-домен и правила по умолча�
 
     expect($domain->id())->not->toBeNull()
         ->and($domain->type())->toBe(DomainType::GroupTeacher)
-        ->and($domain->rules()->maxMinutesPerDay())->toBe(720);
+        ->and($domain->rules()->maxLessonsPerDay())->toBe(6);
 });
 
 it('повторный вызов не создаёт второй group.teacher-домен', function () {
@@ -67,5 +68,5 @@ it('при гонке возвращает уже созданный домен'
     expect($result->id()->value)->toBe($existing->id()->value)
         ->and($scene->transaction->calls)->toBe(1)
         ->and($scene->transaction->rolledBack)->toBeTrue()
-        ->and($result->rules()->maxMinutesPerDay())->toBe(720);
+        ->and($result->rules()->maxLessonsPerDay())->toBe(6);
 });

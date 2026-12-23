@@ -65,7 +65,7 @@ it('учитель создаёт свой group.teacher-домен', function (
         ->and($domain->title()->value)->toBe('Класс 6 А')
         ->and($domain->description())->toBe('Мой класс')
         ->and($domain->timezone()->value)->toBe('Asia/Novosibirsk')
-        ->and($domain->rules()->maxMinutesPerDay())->toBe(720);
+        ->and($domain->rules()->maxLessonsPerDay())->toBe(6);
 });
 
 it('создание group.teacher идемпотентно не плодит домены', function () {
@@ -116,7 +116,7 @@ it('GET own teacher-домен создаёт домен с дефолтами, 
         ->and($domain->type())->toBe(DomainType::GroupTeacher)
         ->and($domain->userId()->value)->toBe(5)
         ->and($domain->title()->value)->toBe(config('learning_domains.defaults.teacher_title'))
-        ->and($domain->rules()->maxMinutesPerDay())->toBe(720)
+        ->and($domain->rules()->maxLessonsPerDay())->toBe(6)
         ->and(count($scene->domains->domains))->toBe(1);
 });
 

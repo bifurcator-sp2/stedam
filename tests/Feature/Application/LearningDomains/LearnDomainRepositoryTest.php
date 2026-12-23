@@ -27,7 +27,7 @@ it('создаёт personal-домен при создании пользова�
     expect($domain)->not->toBeNull()
         ->and($domain->type())->toBe(DomainType::Personal)
         ->and($domain->title()->value)->toBe(config('learning_domains.defaults.personal_title'))
-        ->and($domain->rules()->maxMinutesPerDay())->toBe(720)
+        ->and($domain->rules()->maxLessonsPerDay())->toBe(6)
         ->and(DB::table('learn_domains')->where('id', $domain->id()->value)->value('rules'))->not->toBeNull();
 });
 
@@ -102,6 +102,6 @@ it('бэкфилл создаёт домены существующим поль
         ->toBeTrue()
         ->and(LearnDomainModel::query()->where('user_id', $teacher->id)->where('type', DomainType::GroupTeacher->value)->exists())
         ->toBeTrue()
-        ->and($studentDomain?->rules()->maxMinutesPerDay())->toBe(720)
-        ->and($teacherDomain?->rules()->maxMinutesPerDay())->toBe(720);
+        ->and($studentDomain?->rules()->maxLessonsPerDay())->toBe(6)
+        ->and($teacherDomain?->rules()->maxLessonsPerDay())->toBe(6);
 });

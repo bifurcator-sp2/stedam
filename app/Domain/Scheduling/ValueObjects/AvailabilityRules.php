@@ -391,7 +391,7 @@ final readonly class AvailabilityRules
         return TimeWindow::union($windows);
     }
 
-    private function isUnavailableDate(LocalDate $date): bool
+    public function isUnavailableDate(LocalDate $date): bool
     {
         foreach ($this->unavailableDates as $unavailable) {
             if ($unavailable->equals($date)) {

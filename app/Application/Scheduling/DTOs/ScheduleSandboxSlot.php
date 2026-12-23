@@ -20,6 +20,7 @@ final readonly class ScheduleSandboxSlot
         public DateTimeImmutable $start,
         public DateTimeImmutable $end,
         public array $entries,
+        public ?string $conflict = null,
     ) {}
 
     /**
@@ -27,7 +28,7 @@ final readonly class ScheduleSandboxSlot
      */
     public function toArray(): array
     {
-        return [
+        $result = [
             'start_local' => $this->startLocal,
             'end_local' => $this->endLocal,
             'start' => $this->start->format(DATE_ATOM),
@@ -37,5 +38,11 @@ final readonly class ScheduleSandboxSlot
                 $this->entries,
             ),
         ];
+
+        if ($this->conflict !== null) {
+            $result['conflict'] = $this->conflict;
+        }
+
+        return $result;
     }
 }

@@ -46,6 +46,18 @@ final class CoursePlanner
     /** @var list<TimeInterval> */
     private array $occupied = [];
 
+    /** @var array<string, int> */
+    private array $occupiedLessonsByDate = [];
+
+    /** @var array<string, int> */
+    private array $occupiedLessonsByWeek = [];
+
+    private ?int $domainMaxLessonsPerDay = null;
+
+    private ?int $domainMaxLessonsPerWeek = null;
+
+    private int $maxBreakMinutes = 0;
+
     private DateTimeImmutable $dateFrom;
 
     private LocalDate $startDate;
@@ -155,7 +167,15 @@ final class CoursePlanner
                 $occupied[] = $manualInterval;
             }
         }
+
         $this->occupied = $occupied;
+
+        $domainMaxPerDay = $rules->maxLessonsPerDay();
+        $this->domainMaxLessonsPerDay = $domainMaxPerDay > 0 ? $domainMaxPerDay : null;
+        $domainMaxPerWeek = $rules->maxLessonsPerWeek();
+        $this->domainMaxLessonsPerWeek = $domainMaxPerWeek > 0 ? $domainMaxPerWeek : null;
+        $this->maxBreakMinutes = $rules->maxLessonBreakMinutes();
+        $this->indexOccupiedLessons();
 
         $horizonEnd = $this->startDate->addDays($horizonDays - 1);
         $aggregation = $planRules->aggregation();
@@ -415,15 +435,17 @@ final class CoursePlanner
             $patternParts = [];
 
             foreach ($weeklyRhythm->toArray() as $weekdayCode => $starts) {
-                $patternParts[] = Weekday::from($weekdayCode)->shortLabel()
-                    . ' — '
-                    . implode(', ', $starts);
+                $label = Weekday::from($weekdayCode)->shortLabel();
+
+                $patternParts[] = $starts === []
+                    ? $label . ' — любой старт'
+                    : $label . ' — ' . implode(', ', $starts);
             }
 
             $this->addComment(
                 'Недельная ритмичность стартов агрегатов: '
                 . implode('; ', $patternParts)
-                . '. Номера уроков считаются по дневной сетке домена. Автоматические агрегаты начинаются только в этих позициях; ритм повторяется каждую неделю, а свободная недельная ёмкость вне ритма не заполняется.'
+                . '. Номера уроков (если заданы) считаются по дневной сетке домена. Автоматические агрегаты начинаются только в разрешённых днях/позициях; ритм повторяется каждую неделю, а свободная недельная ёмкость вне ритма не заполняется.'
             );
         }
 
@@ -630,11 +652,14 @@ final class CoursePlanner
         // недельной ёмкости, чем нужно на полный агрегат, сначала пытаемся
         // заполнить остаток этой недели. Это жёстче мягких предпочтений:
         // «последний агрегат недели» не переносится целиком на следующую.
-        if ($maxPerWeek !== null) {
-            $startWeekKey = $scanStart->startOfWeek()->value;
-            $usedInStartWeek = $lessonsByWeek[$startWeekKey] ?? 0;
-            $remainingInStartWeek = $maxPerWeek - $usedInStartWeek;
+        $startWeekKey = $scanStart->startOfWeek()->value;
+        $remainingInStartWeek = $this->remainingWeekLessons(
+            $startWeekKey,
+            $lessonsByWeek,
+            $maxPerWeek,
+        );
 
+        if ($remainingInStartWeek !== null) {
             if ($remainingInStartWeek > 0 && $remainingInStartWeek < $blockSize) {
                 $weekEnd = $scanStart->startOfWeek()->addDays(6);
                 $restrictedHorizon = $weekEnd->isBefore($horizonEnd)
@@ -747,15 +772,19 @@ final class CoursePlanner
             // недели. Ограничение по дню при этом по-прежнему жёсткое:
             // уменьшение размера блока допускается только из-за недели.
             $effectiveBlockSize = $blockSize;
-            if ($maxPerWeek !== null) {
-                $remainingWeek = $maxPerWeek - $usedWeek;
+            $remainingWeek = $this->remainingWeekLessons($weekKey, $lessonsByWeek, $maxPerWeek);
+            if ($remainingWeek !== null) {
                 if ($remainingWeek <= 0) {
+                    $limitText = $maxPerWeek !== null
+                        ? "лимит плана {$maxPerWeek}"
+                        : "лимит домена {$this->domainMaxLessonsPerWeek}";
+
                     $attempt?->skipDate(
                         $date->value,
                         $date->weekday()->shortLabel(),
-                        "День отклонён по `max_lessons_per_week`: в неделе уроков {$usedWeek}, лимит {$maxPerWeek}.",
+                        "День отклонён по `max_lessons_per_week`: в неделе уроков {$usedWeek}, {$limitText}.",
                     );
-                        continue;
+                    continue;
                 }
 
                 $effectiveBlockSize = min($blockSize, $remainingWeek);
@@ -768,6 +797,19 @@ final class CoursePlanner
                     "День отклонён по `max_lessons_per_day`: в дне уроков {$usedDay}, лимит {$maxPerDay}; блок запрашивает {$effectiveBlockSize}.",
                 );
                 continue;
+            }
+
+            if ($this->domainMaxLessonsPerDay !== null) {
+                $domainUsedDay = $usedDay + ($this->occupiedLessonsByDate[$date->value] ?? 0);
+
+                if ($domainUsedDay + $effectiveBlockSize > $this->domainMaxLessonsPerDay) {
+                    $attempt?->skipDate(
+                        $date->value,
+                        $date->weekday()->shortLabel(),
+                        "День отклонён по `max_lessons_per_day` домена: в дне уроков {$domainUsedDay}, лимит {$this->domainMaxLessonsPerDay}; блок запрашивает {$effectiveBlockSize}.",
+                    );
+                    continue;
+                }
             }
 
             $slotCount = count($daySlots);
@@ -912,15 +954,64 @@ final class CoursePlanner
         return $best;
     }
 
+    private function indexOccupiedLessons(): void
+    {
+        $this->occupiedLessonsByDate = [];
+        $this->occupiedLessonsByWeek = [];
+        $tz = $this->timezone->toDateTimeZone();
+
+        foreach ($this->occupied as $interval) {
+            $date = LocalDate::fromDateTime($interval->start, $tz);
+            $weekKey = $date->startOfWeek()->value;
+
+            $this->occupiedLessonsByDate[$date->value] =
+                ($this->occupiedLessonsByDate[$date->value] ?? 0) + 1;
+            $this->occupiedLessonsByWeek[$weekKey] =
+                ($this->occupiedLessonsByWeek[$weekKey] ?? 0) + 1;
+        }
+    }
+
+    /**
+     * Остаток недельной ёмкости для текущего плана: минимум из лимита плана
+     * и доменного лимита с учётом уже размещённых уроков плана и занятых
+     * слотов домена. null — ограничения нет.
+     *
+     * @param array<string, int> $lessonsByWeek
+     */
+    private function remainingWeekLessons(
+        string $weekKey,
+        array $lessonsByWeek,
+        ?int $maxPerWeek,
+    ): ?int {
+        $usedByPlan = $lessonsByWeek[$weekKey] ?? 0;
+
+        $remaining = $maxPerWeek !== null ? $maxPerWeek - $usedByPlan : null;
+
+        if ($this->domainMaxLessonsPerWeek !== null) {
+            $domainRemaining = $this->domainMaxLessonsPerWeek
+                - $usedByPlan
+                - ($this->occupiedLessonsByWeek[$weekKey] ?? 0);
+
+            $remaining = $remaining === null
+                ? $domainRemaining
+                : min($remaining, $domainRemaining);
+        }
+
+        return $remaining;
+    }
+
     /**
      * @param list<TimeInterval> $slots
      */
     private function areAdjacentBlock(array $slots, int $startIndex, int $size): bool
     {
+        $maxBreakSeconds = $this->maxBreakMinutes * 60;
+
         for ($i = 1; $i < $size; $i++) {
-            if ($slots[$startIndex + $i - 1]->end->getTimestamp()
-                !== $slots[$startIndex + $i]->start->getTimestamp()
-            ) {
+            $gap = $slots[$startIndex + $i]->start->getTimestamp()
+                - $slots[$startIndex + $i - 1]->end->getTimestamp();
+
+            if ($gap < 0 || $gap > $maxBreakSeconds) {
                 return false;
             }
         }
@@ -1063,6 +1154,7 @@ final class CoursePlanner
                 planRules: $this->planRules,
                 object: $this->object,
                 occupied: $this->occupied,
+                cycleAnchor: $this->startDate,
             )->slots();
         }
 

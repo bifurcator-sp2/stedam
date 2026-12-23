@@ -77,7 +77,7 @@ it('self-enrollment сам создаёт personal-домен и правило 
     $personal = $scene->domains->findPersonalByUser(new UserId(9));
 
     expect($personal)->not->toBeNull()
-        ->and($personal->rules()->maxMinutesPerDay())->toBe(720)
+        ->and($personal->rules()->maxLessonsPerDay())->toBe(6)
         ->and($plan->learnDomainId()->value)->toBe($personal->id()->value)
         ->and(count($scene->learns->all()))->toBe(1);
 });

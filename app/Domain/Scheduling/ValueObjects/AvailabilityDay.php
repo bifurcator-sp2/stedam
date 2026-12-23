@@ -43,16 +43,18 @@ final readonly class AvailabilityDay
     {
         TimeWindow::assertKnownKeys($data, ['weekdays', 'windows']);
 
-        if (!isset($data['weekdays'], $data['windows'])
-            || !is_array($data['weekdays'])
-            || !is_array($data['windows'])
-        ) {
-            throw new InvalidScheduleConstraint('Availability requires weekdays and windows arrays');
+        if (!isset($data['weekdays']) || !is_array($data['weekdays'])) {
+            throw new InvalidScheduleConstraint('Availability requires weekdays array');
+        }
+
+        $windows = $data['windows'] ?? [];
+        if (!is_array($windows)) {
+            throw new InvalidScheduleConstraint('Availability windows must be an array');
         }
 
         return new self(
             array_map(static fn (mixed $day): Weekday => self::parseWeekday($day), $data['weekdays']),
-            array_map(static fn (mixed $window): TimeWindow => self::parseWindow($window), $data['windows']),
+            array_map(static fn (mixed $window): TimeWindow => self::parseWindow($window), $windows),
         );
     }
 

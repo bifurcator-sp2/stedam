@@ -12,8 +12,10 @@ use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
  *
  * [] — допустимое значение «нет план-специфичных ограничений».
  *
- * Hard: availability/exceptions, max_lessons_per_day, max_lessons_per_week,
+ * Hard: exceptions, max_lessons_per_day, max_lessons_per_week,
  * aggregation (size, min_days_between, min_lessons_between), weeklyRhythm.
+ * Ограничение доступности по дням недели (availability) в правилах плана
+ * отсутствует — доступность задаётся только правилами домена и его календарём.
  * weeklyRhythm приоритетнее min_days_between; сам min_days_between считается
  * по календарным дням.
  * Soft: preferences.day_position / week_position (value 0..1 + weight).
@@ -24,7 +26,7 @@ use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
 final readonly class PlanRules
 {
     private function __construct(
-        private AvailabilityRules $availability,
+        private AvailabilityRules $exceptions,
         private ?int $maxLessonsPerDay,
         private ?int $maxLessonsPerWeek,
         private LessonAggregation $aggregation,
@@ -59,7 +61,6 @@ final readonly class PlanRules
 
         TimeWindow::assertKnownKeys($data, [
             'version',
-            'availability',
             'exceptions',
             'limits',
             'aggregation',
@@ -72,10 +73,9 @@ final readonly class PlanRules
             throw new InvalidScheduleConstraint('Plan rules require "version": 1');
         }
 
-        $availability = $data['availability'] ?? [];
         $exceptions = $data['exceptions'] ?? [];
-        if (!is_array($availability) || !is_array($exceptions)) {
-            throw new InvalidScheduleConstraint('availability and exceptions must be arrays');
+        if (!is_array($exceptions)) {
+            throw new InvalidScheduleConstraint('exceptions must be an array');
         }
 
         $limits = $data['limits'] ?? [];
@@ -137,7 +137,7 @@ final readonly class PlanRules
         }
 
         return new self(
-            AvailabilityRules::fromArray($availability, $exceptions),
+            AvailabilityRules::fromArray([], $exceptions),
             $maxLessonsPerDay,
             $maxLessonsPerWeek,
             $aggregation,
@@ -148,9 +148,9 @@ final readonly class PlanRules
         );
     }
 
-    public function availability(): AvailabilityRules
+    public function exceptions(): AvailabilityRules
     {
-        return $this->availability;
+        return $this->exceptions;
     }
 
     public function maxLessonsPerDay(): ?int
@@ -193,9 +193,31 @@ final readonly class PlanRules
         return $this->manualSchedules;
     }
 
+    /**
+     * Копия правил без ручных постановок (используется при включении
+     * периодичности домена — ручные перестановки уроков отменяются).
+     */
+    public function withoutManualSchedules(): self
+    {
+        if ($this->manualSchedules->isEmpty()) {
+            return $this;
+        }
+
+        return new self(
+            $this->exceptions,
+            $this->maxLessonsPerDay,
+            $this->maxLessonsPerWeek,
+            $this->aggregation,
+            $this->dayPosition,
+            $this->weekPosition,
+            $this->weeklyRhythm,
+            ManualSchedules::empty(),
+        );
+    }
+
     public function isEmpty(): bool
     {
-        return $this->availability->isEmpty()
+        return $this->exceptions->isEmpty()
             && $this->maxLessonsPerDay === null
             && $this->maxLessonsPerWeek === null
             && $this->aggregation->isDefault()
@@ -214,7 +236,7 @@ final readonly class PlanRules
             return [];
         }
 
-        $result = ['version' => 1] + $this->availability->toArray();
+        $result = ['version' => 1] + $this->exceptions->toArray();
 
         $limits = [];
         if ($this->maxLessonsPerDay !== null) {

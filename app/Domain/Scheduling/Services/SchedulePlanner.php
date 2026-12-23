@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Scheduling\Services;
 
 use App\Domain\LearningDomains\ValueObjects\Timezone;
+use App\Domain\Scheduling\ValueObjects\AvailabilityMode;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
@@ -41,50 +42,88 @@ final class SchedulePlanner
         PlanObject $object,
         array $occupied = [],
         ?DateTimeImmutable $notBefore = null,
+        ?LocalDate $cycleAnchor = null,
     ): SlotsForDay {
         $tz = $timezone->toDateTimeZone();
-
+        $mode = $rules->availabilityMode();
+        $legacyLessonSchedule = $mode === null
+            ? $rules->legacyPeriodicLessonSchedule()
+            : null;
+        $isLessonGrid = $mode === AvailabilityMode::LessonsBreaks
+            || $legacyLessonSchedule !== null;
+        $splitWindows = $mode === AvailabilityMode::Windows
+            || ($mode === null && !$rules->periodical()->enabled);
+        $legacyHourly = $mode === null && !$splitWindows && !$isLessonGrid;
         $availability = $rules->availability();
-        $ruleWindows = $availability->windowsFor($date, $this->calendar->timeWindows());
-        $isHoliday = $this->calendar->isHoliday($date);
-        $explicitAllow = $availability->hasExplicitAllowFor($date);
+        $lessonSlots = [];
 
-        // Праздник закрыт, пока его не откроют явной датой/диапазоном/слотом;
-        // обычная недельная доступность праздник не открывает.
-        if ($isHoliday && !$explicitAllow) {
+        if ($isLessonGrid) {
+            $lessonSchedule = $mode === AvailabilityMode::LessonsBreaks
+                ? $rules->lessonSchedule()
+                : $legacyLessonSchedule;
+            $weekIndex = $this->weekIndex($date, $cycleAnchor);
+            $lessonSlots = $lessonSchedule !== null && !$availability->isUnavailableDate($date)
+                ? $lessonSchedule->slotsFor($date->weekday(), $weekIndex)
+                : [];
             $windows = [];
-        } elseif ($ruleWindows === null) {
-            // Разрешающих правил на дату нет — fallback на базовый календарь.
-            $windows = $this->calendar->windowsFor($date);
         } else {
-            // Явные правила домена сами формируют доступность и могут
-            // открывать дни/часы сверх базового календаря.
-            $windows = $ruleWindows;
+            $ruleWindows = $availability->windowsFor($date, $this->calendar->timeWindows());
+            $isHoliday = $this->calendar->isHoliday($date);
+            $explicitAllow = $availability->hasExplicitAllowFor($date);
+
+            // Праздник закрыт, пока его не откроют явной датой/диапазоном/слотом;
+            // обычная недельная доступность праздник не открывает.
+            if ($isHoliday && !$explicitAllow) {
+                $windows = [];
+            } elseif ($ruleWindows === null) {
+                // Разрешающих правил на дату нет — fallback на базовый календарь.
+                $windows = $this->calendar->windowsFor($date);
+            } else {
+                // Явные правила домена сами формируют доступность и могут
+                // открывать дни/часы сверх базового календаря.
+                $windows = $ruleWindows;
+            }
         }
 
-        $planWindows = $planRules->availability()->windowsFor($date);
-        if ($planWindows !== null) {
-            $windows = TimeWindow::intersectSets($windows, $planWindows);
-        }
-
+        $planWindows = $planRules->exceptions()->windowsFor($date);
         $subjects = $rules->matchingSubjects($object);
+        $subjectWindows = [];
 
         if ($subjects !== []) {
-            $subjectWindows = [];
-
             foreach ($subjects as $subject) {
                 foreach ($subject->windowsForDate($date) as $window) {
                     $subjectWindows[] = $window;
                 }
             }
-
-            $windows = TimeWindow::intersectSets($windows, TimeWindow::union($subjectWindows));
         }
 
         // Запрещённые слоты конкретных дат всегда сильнее любого разрешения.
-        $blockedWindows = $rules->availability()->unavailableWindowsFor($date);
-        if ($blockedWindows !== []) {
-            $windows = TimeWindow::subtractSets($windows, $blockedWindows);
+        $blockedWindows = $availability->unavailableWindowsFor($date);
+
+        if ($isLessonGrid) {
+            if ($planWindows !== null) {
+                $lessonSlots = $this->intersectPreservingSlots($lessonSlots, $planWindows);
+            }
+            if ($subjects !== []) {
+                $lessonSlots = $this->intersectPreservingSlots(
+                    $lessonSlots,
+                    TimeWindow::union($subjectWindows),
+                );
+            }
+            if ($blockedWindows !== []) {
+                $lessonSlots = $this->subtractPreservingSlots($lessonSlots, $blockedWindows);
+            }
+            $windows = $lessonSlots;
+        } else {
+            if ($planWindows !== null) {
+                $windows = TimeWindow::intersectSets($windows, $planWindows);
+            }
+            if ($subjects !== []) {
+                $windows = TimeWindow::intersectSets($windows, TimeWindow::union($subjectWindows));
+            }
+            if ($blockedWindows !== []) {
+                $windows = TimeWindow::subtractSets($windows, $blockedWindows);
+            }
         }
 
         if ($windows === []) {
@@ -92,9 +131,10 @@ final class SchedulePlanner
         }
 
         $maxSlots = null;
+        $remainingMinutes = null;
         $maxMinutes = $rules->maxMinutesPerDay();
 
-        if ($maxMinutes !== null) {
+        if ($maxMinutes !== null && $maxMinutes > 0) {
             $dayStart = $date->startOfDay($tz);
             $dayEnd = $date->endOfDay($tz);
             $occupiedMinutes = 0;
@@ -107,66 +147,184 @@ final class SchedulePlanner
             }
 
             $remaining = $maxMinutes - $occupiedMinutes;
-            if ($remaining < 60) {
-                return new SlotsForDay([]);
-            }
 
-            $maxSlots = intdiv($remaining, 60);
+            if ($legacyHourly) {
+                if ($remaining < 60) {
+                    return new SlotsForDay([]);
+                }
+                $maxSlots = intdiv($remaining, 60);
+            } else {
+                if ($remaining < 30) {
+                    return new SlotsForDay([]);
+                }
+                $remainingMinutes = $remaining;
+            }
+        }
+
+        /** @var list<TimeWindow> $slotWindows */
+        $slotWindows = [];
+        if ($isLessonGrid) {
+            $slotWindows = $windows;
+        } elseif ($splitWindows) {
+            foreach ($windows as $window) {
+                foreach ($this->splitIntoLessonSlots($window) as $slotWindow) {
+                    $slotWindows[] = $slotWindow;
+                }
+            }
+        } else {
+            foreach ($windows as $window) {
+                for ($minute = $window->startMinute; $minute + 60 <= $window->endMinute; $minute += 60) {
+                    $slotWindows[] = new TimeWindow($minute, $minute + 60);
+                }
+            }
         }
 
         $utc = new DateTimeZone('UTC');
         $slots = [];
+        $usedMinutes = 0;
 
-        foreach ($windows as $window) {
-            for ($minute = $window->startMinute; $minute + 60 <= $window->endMinute; $minute += 60) {
-                $start = $this->exactMoment($date, $minute, $tz);
-                $end = $this->exactMoment($date, $minute + 60, $tz);
+        foreach ($slotWindows as $window) {
+            $start = $this->exactMoment($date, $window->startMinute, $tz);
+            $end = $this->exactMoment($date, $window->endMinute, $tz);
 
-                // Несуществующее локальное время (DST-провал) детерминированно
-                // пропускаем: слот не помещается в локальное окно.
-                if ($start === null || $end === null) {
-                    continue;
-                }
+            // Несуществующее локальное время (DST-провал) детерминированно
+            // пропускаем: слот не помещается в локальное окно.
+            if ($start === null || $end === null) {
+                continue;
+            }
 
-                if ($notBefore !== null
-                    && $start->getTimestamp() < $notBefore->getTimestamp()
-                ) {
-                    continue;
-                }
+            if ($notBefore !== null
+                && $start->getTimestamp() < $notBefore->getTimestamp()
+            ) {
+                continue;
+            }
 
-                $slot = new TimeInterval(
-                    $start->setTimezone($utc),
-                    $end->setTimezone($utc),
-                );
+            $slot = new TimeInterval(
+                $start->setTimezone($utc),
+                $end->setTimezone($utc),
+            );
 
+            if ($legacyHourly) {
                 // Слот ровно часовой: на «осеннем» DST-переходе локальный
                 // отрезок 02:00–03:00 длится два абсолютных часа — пропускаем,
                 // чтобы один урок всегда занимал 60 минут.
                 if ($slot->minutes() !== 60) {
                     continue;
                 }
+            }
 
-                $busy = false;
-                foreach ($occupied as $interval) {
-                    if ($interval->overlaps($slot)) {
-                        $busy = true;
-                        break;
-                    }
+            $busy = false;
+            foreach ($occupied as $interval) {
+                if ($interval->overlaps($slot)) {
+                    $busy = true;
+                    break;
                 }
+            }
 
-                if ($busy) {
+            if ($busy) {
+                continue;
+            }
+
+            if ($remainingMinutes !== null) {
+                if ($usedMinutes + $slot->minutes() > $remainingMinutes) {
                     continue;
                 }
+                $usedMinutes += $slot->minutes();
+            }
 
-                $slots[] = $slot;
+            $slots[] = $slot;
 
-                if ($maxSlots !== null && count($slots) >= $maxSlots) {
-                    return new SlotsForDay($slots);
-                }
+            if ($maxSlots !== null && count($slots) >= $maxSlots) {
+                return new SlotsForDay($slots);
+            }
+            if ($remainingMinutes !== null && $usedMinutes >= $remainingMinutes) {
+                return new SlotsForDay($slots);
             }
         }
 
         return new SlotsForDay($slots);
+    }
+
+    /**
+     * Делит окно на уроки длительностью от 30 до 60 минут:
+     * количество уроков = floor(длина окна / 30).
+     *
+     * @return list<TimeWindow>
+     */
+    private function splitIntoLessonSlots(TimeWindow $window): array
+    {
+        $length = $window->endMinute - $window->startMinute;
+        $count = intdiv($length, 30);
+
+        if ($count < 1) {
+            return [];
+        }
+
+        $base = intdiv($length, $count);
+        $remainder = $length - $base * $count;
+        $slots = [];
+        $cursor = $window->startMinute;
+
+        for ($index = 0; $index < $count; $index++) {
+            $duration = $base + ($index < $remainder ? 1 : 0);
+            $slots[] = new TimeWindow($cursor, $cursor + $duration);
+            $cursor += $duration;
+        }
+
+        return $slots;
+    }
+
+    private function weekIndex(LocalDate $date, ?LocalDate $cycleAnchor): int
+    {
+        if ($cycleAnchor === null) {
+            return 0;
+        }
+
+        return (int) floor($cycleAnchor->daysUntil($date) / 7);
+    }
+
+    /**
+     * Пересечение каждого слота урока с разрешениями без склейки соседних
+     * слотов (важно для расписания уроков/перерывов).
+     *
+     * @param list<TimeWindow> $slots
+     * @param list<TimeWindow> $allowed
+     * @return list<TimeWindow>
+     */
+    private function intersectPreservingSlots(array $slots, array $allowed): array
+    {
+        $result = [];
+
+        foreach ($slots as $slot) {
+            foreach ($allowed as $window) {
+                $intersection = $slot->intersect($window);
+                if ($intersection !== null) {
+                    $result[] = $intersection;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Вычитание запретов из каждого слота без склейки соседних слотов.
+     *
+     * @param list<TimeWindow> $slots
+     * @param list<TimeWindow> $blocked
+     * @return list<TimeWindow>
+     */
+    private function subtractPreservingSlots(array $slots, array $blocked): array
+    {
+        $result = [];
+
+        foreach ($slots as $slot) {
+            foreach (TimeWindow::subtractSets([$slot], $blocked) as $piece) {
+                $result[] = $piece;
+            }
+        }
+
+        return $result;
     }
 
     /**

@@ -260,10 +260,11 @@ it('применяет правила плана и планирует за пр
 
     $rules = PlanRules::fromArray([
         'version' => 1,
-        'availability' => [[
-            'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
-            'windows' => [['from' => '10:00', 'to' => '12:00']],
-        ]],
+        'exceptions' => [
+            ['date' => '2026-12-21', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
+            ['date' => '2026-12-22', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
+            ['date' => '2026-12-23', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
+        ],
         'limits' => ['max_lessons_per_day' => 1],
     ]);
 
@@ -312,10 +313,10 @@ it('помечает ошибкой только неразместившийс�
 
     $impossible = PlanRules::fromArray([
         'version' => 1,
-        'availability' => [[
-            'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
-            'windows' => [['from' => '18:00', 'to' => '19:00']],
-        ]],
+        'exceptions' => [
+            ['date' => '2026-12-21', 'windows' => [['from' => '18:00', 'to' => '19:00']]],
+            ['date' => '2026-12-22', 'windows' => [['from' => '18:00', 'to' => '19:00']]],
+        ],
     ]);
 
     $preview = $scene->sandboxPreviewQuery(horizonDays: 2)->execute(
@@ -379,6 +380,7 @@ it('не применяет предметные ограничения доме
             'weekdays' => ['MO'],
             'windows' => [['from' => '10:00', 'to' => '12:00']],
         ]],
+        'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
     $domain = $scene->domains->add(LearnDomain::createTeacherGroup(

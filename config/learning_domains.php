@@ -12,7 +12,7 @@ return [
         'personal_title' => env('LEARN_DOMAIN_PERSONAL_TITLE', 'Личное обучение'),
         'teacher_title' => env('LEARN_DOMAIN_TEACHER_TITLE', 'Групповые занятия'),
 
-        // Автоправило personal/group.teacher: не более 12 часов в день.
-        'max_minutes_per_day' => 720,
+        // Автоправило personal/group.teacher: не более 6 уроков в день.
+        'max_lessons_per_day' => env('LEARN_DOMAIN_MAX_LESSONS_PER_DAY', 6),
     ],
 ];
