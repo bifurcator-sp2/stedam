@@ -26,6 +26,7 @@ final readonly class WorkingCalendar
         private array $workingWeekdays,
         private array $windows,
         private array $holidays,
+        private array $holidayTitles = [],
     ) {}
 
     /**
@@ -70,13 +71,26 @@ final readonly class WorkingCalendar
             if (!is_string($holiday)) {
                 throw new InvalidScheduleConstraint('Working calendar holiday must be a date string');
             }
-            $holidays[(new LocalDate($holiday))->value] = true;
+            $holidays[self::normalizeHolidayKey($holiday)] = true;
+        }
+
+        $titlesData = $config['holiday_titles'] ?? [];
+        if (!is_array($titlesData)) {
+            throw new InvalidScheduleConstraint('Working calendar holiday_titles must be an object');
+        }
+        $holidayTitles = [];
+        foreach ($titlesData as $holiday => $title) {
+            if (!is_string($holiday) || !is_string($title)) {
+                throw new InvalidScheduleConstraint('Working calendar holiday title must be a string');
+            }
+            $holidayTitles[self::normalizeHolidayKey($holiday)] = $title;
         }
 
         return new self(
             $weekdays,
             TimeWindow::union($windows),
             $holidays,
+            $holidayTitles,
         );
     }
 
@@ -89,7 +103,7 @@ final readonly class WorkingCalendar
     {
         $holidayMap = [];
         foreach ($holidays as $holiday) {
-            $holidayMap[(new LocalDate($holiday))->value] = true;
+            $holidayMap[self::normalizeHolidayKey($holiday)] = true;
         }
 
         return new self($workingWeekdays, TimeWindow::union($windows), $holidayMap);
@@ -109,10 +123,25 @@ final readonly class WorkingCalendar
      */
     public function windowsFor(LocalDate $date): array
     {
-        if (isset($this->holidays[$date->value])) {
+        if ($this->isHoliday($date)) {
             return [];
         }
 
+        if (!in_array($date->weekday(), $this->workingWeekdays, true)) {
+            return [];
+        }
+
+        return $this->windows;
+    }
+
+    /**
+     * Окна только по рабочему дню недели, без учёта праздников календаря
+     * (праздники домена применяются правилами домена).
+     *
+     * @return list<TimeWindow>
+     */
+    public function windowsForWeekday(LocalDate $date): array
+    {
         if (!in_array($date->weekday(), $this->workingWeekdays, true)) {
             return [];
         }
@@ -127,7 +156,28 @@ final readonly class WorkingCalendar
 
     public function isHoliday(LocalDate $date): bool
     {
-        return isset($this->holidays[$date->value]);
+        return isset($this->holidays[$date->value])
+            || isset($this->holidays[substr($date->value, 5)]);
+    }
+
+    public function holidayTitle(LocalDate $date): ?string
+    {
+        return $this->holidayTitles[$date->value]
+            ?? $this->holidayTitles[substr($date->value, 5)]
+            ?? null;
+    }
+
+    private static function normalizeHolidayKey(string $holiday): string
+    {
+        if (preg_match('/^(\d{2})-(\d{2})$/', $holiday, $matches) === 1) {
+            if (!checkdate((int) $matches[1], (int) $matches[2], 2000)) {
+                throw new InvalidScheduleConstraint("Invalid holiday month-day: {$holiday}");
+            }
+
+            return $holiday;
+        }
+
+        return (new LocalDate($holiday))->value;
     }
 
     /**

@@ -14,6 +14,7 @@ use App\Application\Scheduling\DTOs\ScheduleTraceCollection;
 use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Services\DomainScheduleCalculator;
+use App\Application\Scheduling\Support\HolidayNameResolver;
 use App\Application\Scheduling\Support\ScheduleSlotConflict;
 use App\Domain\LearningDomains\Entities\LearnDomain;
 use App\Domain\Scheduling\Exceptions\InvalidPlan;
@@ -52,6 +53,7 @@ final readonly class GetScheduleSandboxPreviewQuery
         private SchedulePlanner $schedulePlanner,
         private int $horizonDays = 730,
         private int $maxDays = 366,
+        private ?HolidayNameResolver $holidayNames = null,
     ) {}
 
     /**
@@ -316,6 +318,24 @@ final readonly class GetScheduleSandboxPreviewQuery
 
         $occupiedForView = array_merge($allManualIntervals, $autoOccupied);
 
+        $lessonCycleAnchor = null;
+        if ($domainRules->periodical()->enabled) {
+            $earliest = null;
+            foreach ($realPlans as $plan) {
+                $planDate = LocalDate::fromDateTime($plan->dateFrom(), $tz);
+                if ($earliest === null || $planDate->isBefore($earliest)) {
+                    $earliest = $planDate;
+                }
+            }
+            foreach ($virtualPlans as $virtualPlan) {
+                $planDate = LocalDate::fromDateTime($virtualPlan->dateFrom, $tz);
+                if ($earliest === null || $planDate->isBefore($earliest)) {
+                    $earliest = $planDate;
+                }
+            }
+            $lessonCycleAnchor = ($earliest ?? $dateFrom)->startOfWeek();
+        }
+
         /** @var array<string, array<int, list<ScheduleSandboxEntry>>> $entriesByDate */
         $entriesByDate = [];
         /** @var list<string> $comments */
@@ -454,6 +474,7 @@ final readonly class GetScheduleSandboxPreviewQuery
                 planRules: PlanRules::none(),
                 object: new PlanObject(self::VIRTUAL_OBJECT, 1),
                 occupied: $occupiedForView,
+                cycleAnchor: $lessonCycleAnchor,
             )->slots();
 
             foreach ($freeSlots as $freeSlot) {
@@ -506,7 +527,22 @@ final readonly class GetScheduleSandboxPreviewQuery
                 );
             }
 
-            $resultDays[] = new ScheduleSandboxDay(date: $date, slots: $slots);
+            $isDomainHoliday = in_array($date->value, $domainRules->holidays(), true)
+                || in_array(substr($date->value, 5), $domainRules->holidays(), true);
+            $isHoliday = $isDomainHoliday;
+            $holidayTitle = null;
+            if ($isHoliday) {
+                $holidayTitle = $this->holidayNames?->titleFor($date->value)
+                    ?? $this->schedulePlanner->calendarHolidayTitle($date)
+                    ?? 'Праздничный день';
+            }
+
+            $resultDays[] = new ScheduleSandboxDay(
+                date: $date,
+                slots: $slots,
+                holiday: $isHoliday,
+                holidayTitle: $holidayTitle,
+            );
         }
 
         return new ScheduleSandboxPreview(

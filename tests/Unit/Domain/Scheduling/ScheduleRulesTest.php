@@ -443,6 +443,23 @@ it('проверяет ограничения режимов доступнос�
     ]))->toThrow(InvalidScheduleConstraint::class);
 });
 
+it('разбирает праздники домена', function () {
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'holidays' => ['2026-12-31', '2027-01-07', '2026-12-31'],
+        'limits' => ['max_lessons_per_day' => 6],
+    ]);
+
+    expect($rules->holidays())->toBe(['2026-12-31', '2027-01-07'])
+        ->and($rules->toArray()['holidays'])->toBe(['2026-12-31', '2027-01-07']);
+
+    expect(fn () => ScheduleRules::fromArray([
+        'version' => 1,
+        'holidays' => ['not-a-date'],
+        'limits' => ['max_lessons_per_day' => 6],
+    ]))->toThrow(InvalidScheduleConstraint::class);
+});
+
 it('отвергает правило без version и с неизвестными полями', function () {
     expect(fn () => ScheduleRules::fromArray([
         'limits' => ['max_minutes_per_day' => 720],

@@ -376,6 +376,8 @@ export interface SandboxPreviewPlan {
 
 export interface SandboxDay {
   date: string // локальная дата домена
+  holiday: boolean // праздничный день по rules.holidays домена
+  holiday_title: string | null // название праздника
   slots: SandboxSlot[]
 }
 

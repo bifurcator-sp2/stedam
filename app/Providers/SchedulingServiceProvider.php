@@ -12,6 +12,7 @@ use App\Application\Scheduling\Ports\PlaneScheduleUserRepositoryInterface;
 use App\Application\Scheduling\Ports\ScheduleNotificationPortInterface;
 use App\Application\Scheduling\Queries\GetScheduleSandboxPreviewQuery;
 use App\Application\Scheduling\Services\DomainScheduleCalculator;
+use App\Application\Scheduling\Support\HolidayNameResolver;
 use App\Domain\Scheduling\Services\CoursePlanner;
 use App\Domain\Scheduling\Services\SchedulePlanner;
 use App\Domain\Scheduling\Services\WorkingCalendar;
@@ -84,6 +85,10 @@ final class SchedulingServiceProvider extends ServiceProvider
                     $app->make(CoursePlanner::class),
                     $app->make(SchedulePlanner::class),
                     (int) config('scheduling.horizon_days', 730),
+                    366,
+                    new HolidayNameResolver(
+                        (array) config('scheduling.holiday_sets', []),
+                    ),
                 );
             },
         );

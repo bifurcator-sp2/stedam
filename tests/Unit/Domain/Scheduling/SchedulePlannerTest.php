@@ -325,6 +325,7 @@ it('праздник закрыт без явного разрешения да�
         'availability' => [
             ['weekdays' => ['MO', 'SU'], 'windows' => [['from' => '09:00', 'to' => '11:00']]],
         ],
+        'holidays' => ['2026-12-21', '2026-12-20'],
         'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
@@ -336,6 +337,7 @@ it('праздник закрыт без явного разрешения да�
         'exceptions' => [
             ['date' => '2026-12-20', 'windows' => [['from' => '10:00', 'to' => '12:00']]],
         ],
+        'holidays' => ['2026-12-20'],
         'limits' => ['max_minutes_per_day' => 1440],
     ]);
 
@@ -446,6 +448,58 @@ it('берёт слоты из расписания уроков и переры
         ->and($monday->slots()[0]->minutes())->toBe(45)
         ->and($monday->slots()[1]->minutes())->toBe(45)
         ->and($tuesday->slots())->toBe([]);
+});
+
+it('не закрывает день из глобального календаря, если его нет в праздниках домена', function () {
+    $calendar = WorkingCalendar::create(
+        [\App\Domain\Scheduling\ValueObjects\Weekday::Monday],
+        [new \App\Domain\Scheduling\ValueObjects\TimeWindow(8 * 60, 20 * 60)],
+        ['2026-12-21'],
+    );
+    $planner = new SchedulePlanner($calendar);
+
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'availability' => [
+            ['weekdays' => ['MO'], 'windows' => [['from' => '09:00', 'to' => '11:00']]],
+        ],
+        'limits' => ['max_minutes_per_day' => 1440],
+    ]);
+
+    $result = $planner->slotsFor(
+        new LocalDate('2026-12-21'),
+        new Timezone('Europe/Moscow'),
+        $rules,
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+
+    expect($result->slots())->not->toBe([]);
+});
+
+it('закрывает день, указанный в праздниках домена', function () {
+    $planner = new SchedulePlanner(WorkingCalendar::default());
+    $tz = new Timezone('Europe/Moscow');
+
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'availability' => [
+            ['weekdays' => ['TH'], 'windows' => [['from' => '08:00', 'to' => '14:00']]],
+        ],
+        'holidays' => ['2026-12-17'],
+        'limits' => ['max_lessons_per_day' => 6],
+        'periodical' => ['enabled' => false],
+    ]);
+
+    $result = $planner->slotsFor(
+        new LocalDate('2026-12-17'),
+        $tz,
+        $rules,
+        PlanRules::none(),
+        PlanObject::course(1),
+    );
+
+    expect($result->slots())->toBe([]);
 });
 
 it('для legacy периодичного домена выводит уроки по 40 минут и перерыв 5', function () {

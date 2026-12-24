@@ -40,6 +40,7 @@ final readonly class ScheduleRules
         private ?AvailabilityMode $availabilityMode = null,
         private ?LessonSchedule $lessonSchedule = null,
         private bool $periodicalExplicit = false,
+        private array $holidays = [],
     ) {
         $hasActiveLimit = ($maxMinutesPerDay !== null && $maxMinutesPerDay > 0)
             || ($maxLessonsPerDay !== null && $maxLessonsPerDay > 0)
@@ -70,6 +71,7 @@ final readonly class ScheduleRules
             'periodical',
             'availability_mode',
             'lesson_schedule',
+            'holidays',
         ]);
 
         if (!array_key_exists('version', $data) || $data['version'] !== 1) {
@@ -95,6 +97,26 @@ final readonly class ScheduleRules
                 throw new InvalidScheduleConstraint("{$field} must be an array");
             }
         }
+
+        $holidaysData = $data['holidays'] ?? [];
+        if (!is_array($holidaysData)) {
+            throw new InvalidScheduleConstraint('holidays must be an array');
+        }
+        $holidays = [];
+        foreach ($holidaysData as $holiday) {
+            if (!is_string($holiday)) {
+                throw new InvalidScheduleConstraint('Domain holiday must be a date string');
+            }
+            if (preg_match('/^(\d{2})-(\d{2})$/', $holiday, $matches) === 1) {
+                if (!checkdate((int) $matches[1], (int) $matches[2], 2000)) {
+                    throw new InvalidScheduleConstraint("Invalid holiday month-day: {$holiday}");
+                }
+                $holidays[] = $holiday;
+                continue;
+            }
+            $holidays[] = (new LocalDate($holiday))->value;
+        }
+        $holidays = array_values(array_unique($holidays));
 
         $limits = $data['limits'] ?? [];
         if (!is_array($limits)) {
@@ -265,6 +287,7 @@ final readonly class ScheduleRules
             $availabilityMode,
             $lessonSchedule,
             array_key_exists('periodical', $data),
+            $holidays,
         );
     }
 
@@ -374,6 +397,14 @@ final readonly class ScheduleRules
         return $this->lessonSchedule;
     }
 
+    /**
+     * @return list<string>
+     */
+    public function holidays(): array
+    {
+        return $this->holidays;
+    }
+
     public function periodicalExplicit(): bool
     {
         return $this->periodicalExplicit;
@@ -462,6 +493,7 @@ final readonly class ScheduleRules
             $this->availabilityMode,
             $this->lessonSchedule,
             $this->periodicalExplicit,
+            $this->holidays,
         );
     }
 
@@ -497,6 +529,7 @@ final readonly class ScheduleRules
             $result['lesson_schedule'] = $this->lessonSchedule->toArray();
         }
         $result['periodical'] = $this->periodical->toArray();
+        $result['holidays'] = $this->holidays;
 
         $limits = [];
         if ($this->maxMinutesPerDay !== null) {

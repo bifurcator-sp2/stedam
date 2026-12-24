@@ -9,6 +9,7 @@ use App\Application\LearningDomains\Ports\DomainAccessPortInterface;
 use App\Application\Learn\Context\ContextResolverInterface;
 use App\Application\Scheduling\Actions\DetectScheduleConflictsAction;
 use App\Application\Scheduling\DTOs\SandboxVirtualPlan;
+use App\Application\Scheduling\Queries\GetScheduleCycleTemplateQuery;
 use App\Application\Scheduling\Queries\GetScheduleMatrixQuery;
 use App\Application\Scheduling\Queries\GetScheduleSandboxPreviewQuery;
 use App\Application\Scheduling\Queries\GetScheduleSlotExplanationQuery;
@@ -117,6 +118,44 @@ final class ScheduleController
     }
 
     /**
+     * GET/POST /api/schedule/cycle-template — образец «штампа» одного периода
+     * периодичного домена: n недель с днями недели и слотами, без дат.
+     */
+    public function cycleTemplate(
+        Request $request,
+        GetLearnDomainAction $getDomain,
+        GetScheduleCycleTemplateQuery $query,
+    ): JsonResponse {
+        $validated = $request->validate([
+            'learn_domain_id' => ['required', 'integer', 'min:1'],
+            'virtual_plans' => ['sometimes', 'array', 'list', 'max:20'],
+            'virtual_plans.*' => ['array:key,title,lessons_count,date_from,rules'],
+            'virtual_plans.*.key' => ['required', 'string', 'max:64', 'distinct'],
+            'virtual_plans.*.title' => ['required', 'string', 'max:120'],
+            'virtual_plans.*.lessons_count' => ['required', 'integer', 'min:1', 'max:200'],
+            'virtual_plans.*.date_from' => ['required', 'date'],
+            'virtual_plans.*.rules' => ['present', 'array'],
+        ]);
+
+        $this->rejectUnknownFields($request, [
+            'learn_domain_id',
+            'virtual_plans',
+        ]);
+
+        $virtualPlans = $this->buildVirtualPlans($validated['virtual_plans'] ?? []);
+
+        $actor = new UserId((int) $request->user()->id);
+        $domain = $getDomain->execute(
+            $actor,
+            new LearnDomainId((int) $validated['learn_domain_id']),
+        );
+
+        return response()->json(
+            $query->execute($domain, $virtualPlans)->toArray()
+        );
+    }
+
+    /**
      * POST /api/schedule/explain-slot — точная расшифровка планировщика для
      * конкретного слота. Без virtual_plans работает по боевому расписанию
      * домена; с virtual_plans — по сценарию песочницы.
@@ -197,6 +236,27 @@ final class ScheduleController
         }
 
         return $virtualPlans;
+    }
+
+    /**
+     * GET /api/schedule/holiday-sets — наборы праздников по тематикам для
+     * селекта в настройках домена.
+     */
+    public function holidaySets(): JsonResponse
+    {
+        /** @var array<string, array{title?: string, dates?: list<string>}> $sets */
+        $sets = (array) config('scheduling.holiday_sets', []);
+
+        $data = [];
+        foreach ($sets as $key => $set) {
+            $data[] = [
+                'key' => (string) $key,
+                'title' => (string) ($set['title'] ?? $key),
+                'dates' => array_values((array) ($set['dates'] ?? [])),
+            ];
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     /**

@@ -311,12 +311,16 @@ Route::middleware('auth:sanctum')->prefix('schedule')->group(function () {
     $c = ScheduleController::class;
 
     Route::get('/matrix', [$c, 'matrix'])->name('api.schedule.matrix');
+    Route::get('/holiday-sets', [$c, 'holidaySets'])->name('api.schedule.holiday-sets');
+    Route::get('/holidays', [$c, 'holidaySets'])->name('api.schedule.holidays');
     Route::get('/conflicts', [$c, 'conflicts'])->name('api.schedule.conflicts');
     Route::get('/domains/{domainId}/conflicts', [$c, 'domainConflicts'])
         ->whereNumber('domainId')
         ->name('api.schedule.domain-conflicts');
     Route::post('/sandbox/preview', [$c, 'sandboxPreview'])
         ->name('api.schedule.sandbox.preview');
+    Route::match(['get', 'post'], '/cycle-template', [$c, 'cycleTemplate'])
+        ->name('api.schedule.cycle-template');
     Route::post('/explain-slot', [$c, 'explainSlot'])
         ->name('api.schedule.explain-slot');
 });

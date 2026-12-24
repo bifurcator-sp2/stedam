@@ -17,6 +17,8 @@ final readonly class ScheduleSandboxDay
     public function __construct(
         public LocalDate $date,
         public array $slots,
+        public bool $holiday = false,
+        public ?string $holidayTitle = null,
     ) {}
 
     /**
@@ -26,6 +28,8 @@ final readonly class ScheduleSandboxDay
     {
         return [
             'date' => $this->date->value,
+            'holiday' => $this->holiday,
+            'holiday_title' => $this->holidayTitle,
             'slots' => array_map(
                 static fn (ScheduleSandboxSlot $slot): array => $slot->toArray(),
                 $this->slots,

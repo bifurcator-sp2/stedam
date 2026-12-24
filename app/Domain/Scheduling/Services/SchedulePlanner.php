@@ -55,6 +55,9 @@ final class SchedulePlanner
             || ($mode === null && !$rules->periodical()->enabled);
         $legacyHourly = $mode === null && !$splitWindows && !$isLessonGrid;
         $availability = $rules->availability();
+        $isHoliday = in_array($date->value, $rules->holidays(), true)
+            || in_array(substr($date->value, 5), $rules->holidays(), true);
+        $explicitAllow = $availability->hasExplicitAllowFor($date);
         $lessonSlots = [];
 
         if ($isLessonGrid) {
@@ -62,14 +65,14 @@ final class SchedulePlanner
                 ? $rules->lessonSchedule()
                 : $legacyLessonSchedule;
             $weekIndex = $this->weekIndex($date, $cycleAnchor);
-            $lessonSlots = $lessonSchedule !== null && !$availability->isUnavailableDate($date)
+            $lessonSlots = $lessonSchedule !== null
+                && !$availability->isUnavailableDate($date)
+                && !($isHoliday && !$explicitAllow)
                 ? $lessonSchedule->slotsFor($date->weekday(), $weekIndex)
                 : [];
             $windows = [];
         } else {
             $ruleWindows = $availability->windowsFor($date, $this->calendar->timeWindows());
-            $isHoliday = $this->calendar->isHoliday($date);
-            $explicitAllow = $availability->hasExplicitAllowFor($date);
 
             // Праздник закрыт, пока его не откроют явной датой/диапазоном/слотом;
             // обычная недельная доступность праздник не открывает.
@@ -77,7 +80,7 @@ final class SchedulePlanner
                 $windows = [];
             } elseif ($ruleWindows === null) {
                 // Разрешающих правил на дату нет — fallback на базовый календарь.
-                $windows = $this->calendar->windowsFor($date);
+                $windows = $this->calendar->windowsForWeekday($date);
             } else {
                 // Явные правила домена сами формируют доступность и могут
                 // открывать дни/часы сверх базового календаря.
@@ -325,6 +328,16 @@ final class SchedulePlanner
         }
 
         return $result;
+    }
+
+    public function isCalendarHoliday(LocalDate $date): bool
+    {
+        return $this->calendar->isHoliday($date);
+    }
+
+    public function calendarHolidayTitle(LocalDate $date): ?string
+    {
+        return $this->calendar->holidayTitle($date);
     }
 
     /**
