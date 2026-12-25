@@ -7,6 +7,7 @@ namespace App\Providers;
 use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
 use App\Application\Scheduling\Ports\LearnProgressPortInterface;
 use App\Application\Scheduling\Ports\LearnSchedulePortInterface;
+use App\Application\Scheduling\Ports\LessonWeightPortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleUserRepositoryInterface;
 use App\Application\Scheduling\Ports\ScheduleNotificationPortInterface;
@@ -19,6 +20,7 @@ use App\Domain\Scheduling\Services\WorkingCalendar;
 use App\Infrastructure\Scheduling\Adapters\EloquentCourseCatalogAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentLearnProgressAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentLearnScheduleAdapter;
+use App\Infrastructure\Scheduling\Adapters\EloquentLessonWeightAdapter;
 use App\Infrastructure\Scheduling\Persistence\EloquentPlaneScheduleRepository;
 use App\Infrastructure\Scheduling\Persistence\EloquentPlaneScheduleUserRepository;
 use App\Infrastructure\Scheduling\Notifications\EloquentScheduleNotificationPort;
@@ -55,6 +57,10 @@ final class SchedulingServiceProvider extends ServiceProvider
             EloquentLearnProgressAdapter::class,
         );
         $this->app->bind(
+            LessonWeightPortInterface::class,
+            EloquentLessonWeightAdapter::class,
+        );
+        $this->app->bind(
             ScheduleNotificationPortInterface::class,
             EloquentScheduleNotificationPort::class,
         );
@@ -71,6 +77,7 @@ final class SchedulingServiceProvider extends ServiceProvider
                 $app->make(PlaneScheduleRepositoryInterface::class),
                 $app->make(CourseCatalogPortInterface::class),
                 $app->make(CoursePlanner::class),
+                $app->make(LessonWeightPortInterface::class),
                 (int) config('scheduling.horizon_days', 730),
             );
         });
@@ -89,6 +96,7 @@ final class SchedulingServiceProvider extends ServiceProvider
                     new HolidayNameResolver(
                         (array) config('scheduling.holiday_sets', []),
                     ),
+                    $app->make(LessonWeightPortInterface::class),
                 );
             },
         );

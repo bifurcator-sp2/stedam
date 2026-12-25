@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace App\Application\Scheduling\Queries;
 
+use App\Application\Scheduling\DTOs\SandboxCycleOverrides;
 use App\Application\Scheduling\DTOs\SandboxVirtualPlan;
 use App\Application\Scheduling\DTOs\ScheduleCycleTemplate;
 use App\Application\Scheduling\DTOs\ScheduleSandboxSlot;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Domain\LearningDomains\Entities\LearnDomain;
 use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
+use App\Domain\Scheduling\Services\CycleStampGrid;
+use App\Domain\Scheduling\ValueObjects\CycleSlot;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
 use App\Domain\Scheduling\ValueObjects\PeriodicityPeriod;
+use App\Domain\Scheduling\ValueObjects\TimeInterval;
 use DateTimeImmutable;
 use DateTimeZone;
 use LogicException;
@@ -32,8 +36,11 @@ final readonly class GetScheduleCycleTemplateQuery
     /**
      * @param list<SandboxVirtualPlan> $virtualPlans
      */
-    public function execute(LearnDomain $domain, array $virtualPlans = []): ScheduleCycleTemplate
-    {
+    public function execute(
+        LearnDomain $domain,
+        array $virtualPlans = [],
+        ?SandboxCycleOverrides $virtualCycleOverrides = null,
+    ): ScheduleCycleTemplate {
         $rules = $domain->rules();
         $periodical = $rules->periodical();
 
@@ -78,7 +85,10 @@ final readonly class GetScheduleCycleTemplateQuery
             dateFrom: $cycleStart,
             dateTo: $cycleEnd->addDays(-1),
             virtualPlans: $virtualPlans,
+            virtualCycleOverrides: $virtualCycleOverrides,
         );
+
+        $grid = CycleStampGrid::fromRules($rules);
 
         $weeks = [];
         for ($week = 1; $week <= $weeksCount; $week++) {
@@ -101,7 +111,14 @@ final readonly class GetScheduleCycleTemplateQuery
                 'weekday' => $weekday->value,
                 'weekday_label' => $weekday->shortLabel(),
                 'slots' => array_map(
-                    fn (ScheduleSandboxSlot $slot): array => $this->slotToArray($slot),
+                    fn (ScheduleSandboxSlot $slot): array => $this->slotToArray(
+                        $slot,
+                        $grid?->slotForInterval(
+                            new TimeInterval($slot->start, $slot->end),
+                            $cycleStart,
+                            $timezone,
+                        ),
+                    ),
                     $day->slots,
                 ),
             ];
@@ -119,9 +136,14 @@ final readonly class GetScheduleCycleTemplateQuery
     /**
      * @return array<string, mixed>
      */
-    private function slotToArray(ScheduleSandboxSlot $slot): array
+    private function slotToArray(ScheduleSandboxSlot $slot, ?CycleSlot $coordinate): array
     {
         return [
+            ...($coordinate !== null ? [
+                'week' => $coordinate->week,
+                'weekday' => $coordinate->weekday->value,
+                'slot' => $coordinate->slot,
+            ] : []),
             'start_local' => $slot->startLocal,
             'end_local' => $slot->endLocal,
             'entries' => array_map(

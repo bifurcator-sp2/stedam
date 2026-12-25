@@ -7,6 +7,7 @@ namespace App\Domain\Scheduling\Services;
 use App\Domain\LearningDomains\ValueObjects\Timezone;
 use App\Domain\Scheduling\ValueObjects\AvailabilityMode;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
+use App\Domain\Scheduling\ValueObjects\OccupiedSlot;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
 use App\Domain\Scheduling\ValueObjects\ScheduleRules;
@@ -32,7 +33,7 @@ final class SchedulePlanner
     public function __construct(private readonly WorkingCalendar $calendar) {}
 
     /**
-     * @param list<TimeInterval> $occupied уже занятые слоты домена (другие планы)
+     * @param list<OccupiedSlot> $occupied уже занятые слоты домена (другие планы)
      */
     public function slotsFor(
         LocalDate $date,
@@ -142,7 +143,8 @@ final class SchedulePlanner
             $dayEnd = $date->endOfDay($tz);
             $occupiedMinutes = 0;
 
-            foreach ($occupied as $interval) {
+            foreach ($occupied as $occupiedSlot) {
+                $interval = $occupiedSlot->interval;
                 $clipped = $interval->clippedTo($dayStart, $dayEnd);
                 if ($clipped !== null) {
                     $occupiedMinutes += $clipped->minutes();
@@ -217,8 +219,8 @@ final class SchedulePlanner
             }
 
             $busy = false;
-            foreach ($occupied as $interval) {
-                if ($interval->overlaps($slot)) {
+            foreach ($occupied as $occupiedSlot) {
+                if ($occupiedSlot->interval->overlaps($slot)) {
                     $busy = true;
                     break;
                 }

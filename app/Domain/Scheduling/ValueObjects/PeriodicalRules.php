@@ -12,7 +12,8 @@ use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
  *
  * Периодичный режим: один цикл расписания строится по остальным правилам
  * домена, затем шаблон повторяется на нужное число циклов; ручные постановки
- * уроков в таком домене запрещены.
+ * уроков в plane_schedules.rules в таком домене запрещены (для правок штампа
+ * используется learn_domains.rules.cycleOverrides).
  * Значения по умолчанию: enabled = true, period = week, periodLength = 1.
  */
 final readonly class PeriodicalRules

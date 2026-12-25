@@ -8,11 +8,15 @@ use App\Application\LearningDomains\Actions\GetLearnDomainAction;
 use App\Application\LearningDomains\Ports\DomainAccessPortInterface;
 use App\Application\Learn\Context\ContextResolverInterface;
 use App\Application\Scheduling\Actions\DetectScheduleConflictsAction;
+use App\Application\Scheduling\DTOs\SandboxCycleOverrides;
 use App\Application\Scheduling\DTOs\SandboxVirtualPlan;
 use App\Application\Scheduling\Queries\GetScheduleCycleTemplateQuery;
+use App\Application\Scheduling\Queries\GetScheduleGoalReportQuery;
 use App\Application\Scheduling\Queries\GetScheduleMatrixQuery;
 use App\Application\Scheduling\Queries\GetScheduleSandboxPreviewQuery;
 use App\Application\Scheduling\Queries\GetScheduleSlotExplanationQuery;
+use App\Application\Scheduling\Support\ScheduleRulesValidator;
+use App\Domain\LearningDomains\Entities\LearnDomain;
 use App\Domain\LearningDomains\ValueObjects\LearnDomainId;
 use App\Domain\LearningDomains\ValueObjects\UserId;
 use App\Domain\Learn\ValueObjects\UserId as LearnUserId;
@@ -20,6 +24,7 @@ use App\Domain\Scheduling\Exceptions\ScheduleAccessDenied;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\ScheduleConflict;
+use App\Domain\Scheduling\ValueObjects\ScheduleRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -83,7 +88,9 @@ final class ScheduleController
             'learn_domain_id' => ['required', 'integer', 'min:1'],
             'date_from' => ['required', 'date_format:Y-m-d'],
             'date_to' => ['required', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'domain_rules' => ['sometimes', 'nullable', 'array'],
             'virtual_plans' => ['present', 'array', 'list', 'max:20'],
+            ...$this->virtualCycleOverrideRules(),
             'virtual_plans.*' => ['array:key,title,lessons_count,date_from,rules'],
             'virtual_plans.*.key' => ['required', 'string', 'max:64', 'distinct'],
             'virtual_plans.*.title' => ['required', 'string', 'max:120'],
@@ -96,22 +103,29 @@ final class ScheduleController
             'learn_domain_id',
             'date_from',
             'date_to',
+            'domain_rules',
+            'virtual_cycle_overrides',
             'virtual_plans',
         ]);
 
         $virtualPlans = $this->buildVirtualPlans($validated['virtual_plans']);
+        $virtualCycleOverrides = SandboxCycleOverrides::fromArray(
+            $validated['virtual_cycle_overrides'] ?? [],
+        );
 
         $actor = new UserId((int) $request->user()->id);
         $domain = $getDomain->execute(
             $actor,
             new LearnDomainId((int) $validated['learn_domain_id']),
         );
+        $domain = $this->applyDraftDomainRules($domain, $validated);
 
         $preview = $query->execute(
             domain: $domain,
             dateFrom: new LocalDate($validated['date_from']),
             dateTo: new LocalDate($validated['date_to']),
             virtualPlans: $virtualPlans,
+            virtualCycleOverrides: $virtualCycleOverrides,
         );
 
         return response()->json($preview->toArray());
@@ -128,7 +142,9 @@ final class ScheduleController
     ): JsonResponse {
         $validated = $request->validate([
             'learn_domain_id' => ['required', 'integer', 'min:1'],
+            'domain_rules' => ['sometimes', 'nullable', 'array'],
             'virtual_plans' => ['sometimes', 'array', 'list', 'max:20'],
+            ...$this->virtualCycleOverrideRules(),
             'virtual_plans.*' => ['array:key,title,lessons_count,date_from,rules'],
             'virtual_plans.*.key' => ['required', 'string', 'max:64', 'distinct'],
             'virtual_plans.*.title' => ['required', 'string', 'max:120'],
@@ -139,19 +155,29 @@ final class ScheduleController
 
         $this->rejectUnknownFields($request, [
             'learn_domain_id',
+            'domain_rules',
+            'virtual_cycle_overrides',
             'virtual_plans',
         ]);
 
         $virtualPlans = $this->buildVirtualPlans($validated['virtual_plans'] ?? []);
+        $virtualCycleOverrides = SandboxCycleOverrides::fromArray(
+            $validated['virtual_cycle_overrides'] ?? [],
+        );
 
         $actor = new UserId((int) $request->user()->id);
         $domain = $getDomain->execute(
             $actor,
             new LearnDomainId((int) $validated['learn_domain_id']),
         );
+        $domain = $this->applyDraftDomainRules($domain, $validated);
 
         return response()->json(
-            $query->execute($domain, $virtualPlans)->toArray()
+            $query->execute(
+                domain: $domain,
+                virtualPlans: $virtualPlans,
+                virtualCycleOverrides: $virtualCycleOverrides,
+            )->toArray()
         );
     }
 
@@ -169,7 +195,9 @@ final class ScheduleController
             'learn_domain_id' => ['required', 'integer', 'min:1'],
             'date' => ['required', 'date_format:Y-m-d'],
             'start_local' => ['required', 'date_format:H:i'],
+            'domain_rules' => ['sometimes', 'nullable', 'array'],
             'virtual_plans' => ['sometimes', 'array', 'list', 'max:20'],
+            ...$this->virtualCycleOverrideRules(),
             'virtual_plans.*' => ['array:key,title,lessons_count,date_from,rules'],
             'virtual_plans.*.key' => ['required', 'string', 'max:64', 'distinct'],
             'virtual_plans.*.title' => ['required', 'string', 'max:120'],
@@ -182,25 +210,67 @@ final class ScheduleController
             'learn_domain_id',
             'date',
             'start_local',
+            'domain_rules',
+            'virtual_cycle_overrides',
             'virtual_plans',
         ]);
 
         $virtualPlans = $this->buildVirtualPlans($validated['virtual_plans'] ?? []);
+        $virtualCycleOverrides = SandboxCycleOverrides::fromArray(
+            $validated['virtual_cycle_overrides'] ?? [],
+        );
 
         $actor = new UserId((int) $request->user()->id);
         $domain = $getDomain->execute(
             $actor,
             new LearnDomainId((int) $validated['learn_domain_id']),
         );
+        $domain = $this->applyDraftDomainRules($domain, $validated);
 
         $explanation = $query->execute(
             domain: $domain,
             date: new LocalDate($validated['date']),
             startLocal: (string) $validated['start_local'],
             virtualPlans: $virtualPlans,
+            virtualCycleOverrides: $virtualCycleOverrides,
         );
 
         return response()->json($explanation->toArray());
+    }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    private function virtualCycleOverrideRules(): array
+    {
+        return [
+            'virtual_cycle_overrides' => ['sometimes', 'array', 'list', 'max:500'],
+            'virtual_cycle_overrides.*' => ['array:plan_key,lesson_number,action,from,to'],
+            'virtual_cycle_overrides.*.plan_key' => ['required', 'string', 'max:64'],
+            'virtual_cycle_overrides.*.lesson_number' => ['required', 'integer', 'min:1'],
+            'virtual_cycle_overrides.*.action' => ['required', 'string', 'in:move,remove,add'],
+            'virtual_cycle_overrides.*.from' => ['sometimes', 'nullable', 'array'],
+            'virtual_cycle_overrides.*.to' => ['sometimes', 'nullable', 'array'],
+        ];
+    }
+
+    /**
+     * Отсоединённая копия домена с черновыми правилами для расчёта в
+     * песочнице. Ничего не сохраняет: правила применяются только к
+     * переданному объекту LearnDomain.
+     *
+     * @param array<string, mixed> $validated
+     */
+    private function applyDraftDomainRules(LearnDomain $domain, array $validated): LearnDomain
+    {
+        if (!array_key_exists('domain_rules', $validated) || $validated['domain_rules'] === null) {
+            return $domain;
+        }
+
+        $rules = ScheduleRules::fromArray($validated['domain_rules']);
+        ScheduleRulesValidator::assertAllowed($rules);
+
+        return $domain->changeRules($rules, $domain->updatedAt());
     }
 
     /**
@@ -257,6 +327,87 @@ final class ScheduleController
         }
 
         return response()->json(['data' => $data]);
+    }
+
+    /**
+     * GET /api/schedule/domain-templates — сохранённые шаблоны настроек домена для
+     * фронтенда (docs/scheduler-api-spec.md §4.7).
+     */
+    public function domainTemplates(): JsonResponse
+    {
+        return response()->json(['data' => $this->templatePayload()]);
+    }
+
+    /**
+     * GET /api/schedule/domain-templates/{key} — один шаблон настроек.
+     */
+    public function domainTemplate(string $key): JsonResponse
+    {
+        foreach ($this->templatePayload() as $template) {
+            if ($template['key'] === $key) {
+                return response()->json(['data' => $template]);
+            }
+        }
+
+        return response()->json(['message' => 'Template not found'], 404);
+    }
+
+    /**
+     * @return list<array{key: string, title: string, description: string, rules: array<string, mixed>}>
+     */
+    private function templatePayload(): array
+    {
+        /** @var array<string, array{title?: string, description?: string, rules?: array<string, mixed>}> $templates */
+        $templates = (array) config('scheduling.domain_templates', []);
+
+        $data = [];
+        foreach ($templates as $key => $template) {
+            $rules = (array) ($template['rules'] ?? []);
+            if ($rules === []) {
+                continue;
+            }
+
+            $data[] = [
+                'key' => (string) $key,
+                'title' => (string) ($template['title'] ?? $key),
+                'description' => (string) ($template['description'] ?? ''),
+                'rules' => ScheduleRules::fromArray($rules)->toArray(),
+            ];
+        }
+
+        return $data;
+    }
+
+    /**
+     * GET /api/schedule/domains/{domainId}/planning-report?date_from=&date_to=
+     *
+     * Отчёт о недостигнутых целях домена: минимум уроков в день и полное
+     * заполнение (docs/scheduler-api-spec.md §4.6). Жёсткие ограничения
+     * проверяются планировщиком и при невозможности дают ошибку.
+     */
+    public function planningReport(
+        Request $request,
+        int $domainId,
+        GetLearnDomainAction $getDomain,
+        GetScheduleGoalReportQuery $query,
+    ): JsonResponse {
+        $validated = $request->validate([
+            'date_from' => ['required', 'date_format:Y-m-d'],
+            'date_to' => ['required', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+        ]);
+
+        $domain = $getDomain->execute(
+            new UserId((int) $request->user()->id),
+            new LearnDomainId($domainId),
+        );
+
+        return response()->json(
+            $query->execute(
+                $domain,
+                new LocalDate($validated['date_from']),
+                new LocalDate($validated['date_to']),
+            )->toArray()
+        );
     }
 
     /**

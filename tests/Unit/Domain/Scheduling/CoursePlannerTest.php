@@ -204,14 +204,14 @@ it('учитывает занятость более ранних планов',
     $moscow = new DateTimeZone('Europe/Moscow');
 
     $occupied = [
-        new TimeInterval(
+        occupiedSlot(new TimeInterval(
             new DateTimeImmutable('2026-12-17 08:00:00', $moscow),
             new DateTimeImmutable('2026-12-17 09:00:00', $moscow),
-        ),
-        new TimeInterval(
+        )),
+        occupiedSlot(new TimeInterval(
             new DateTimeImmutable('2026-12-17 09:00:00', $moscow),
             new DateTimeImmutable('2026-12-17 10:00:00', $moscow),
-        ),
+        )),
     ];
 
     $schedule = $planner->plan(
@@ -874,14 +874,14 @@ it('учитывает занятые уроки других планов в д
     $moscow = new DateTimeZone('Europe/Moscow');
 
     $occupied = [
-        new TimeInterval(
+        occupiedSlot(new TimeInterval(
             new DateTimeImmutable('2026-12-17 08:00:00', $moscow),
             new DateTimeImmutable('2026-12-17 09:00:00', $moscow),
-        ),
-        new TimeInterval(
+        )),
+        occupiedSlot(new TimeInterval(
             new DateTimeImmutable('2026-12-17 09:00:00', $moscow),
             new DateTimeImmutable('2026-12-17 10:00:00', $moscow),
-        ),
+        )),
     ];
 
     $schedule = $planner->plan(

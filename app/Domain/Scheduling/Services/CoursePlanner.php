@@ -8,13 +8,16 @@ use App\Domain\LearningDomains\ValueObjects\Timezone;
 use App\Domain\Scheduling\Exceptions\InvalidPlan;
 use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
 use App\Domain\Scheduling\ValueObjects\LessonAggregation;
+use App\Domain\Scheduling\ValueObjects\LessonWeight;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
+use App\Domain\Scheduling\ValueObjects\OccupiedSlot;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\PlannedLesson;
 use App\Domain\Scheduling\ValueObjects\PlannedSchedule;
 use App\Domain\Scheduling\ValueObjects\PositionPreference;
 use App\Domain\Scheduling\ValueObjects\ScheduleRules;
+use App\Domain\Scheduling\ValueObjects\SequenceWeightLimit;
 use App\Domain\Scheduling\ValueObjects\TimeInterval;
 use App\Domain\Scheduling\Trace\BlockSearchTrace;
 use App\Domain\Scheduling\Trace\ScheduleTrace;
@@ -28,10 +31,12 @@ use DateTimeZone;
  *
  * Раскладывает уроки курса по порядку в свободные слоты. Hard-ограничения:
  * доступность домена/плана, дневная/недельная ёмкость плана, агрегация уроков
- * в блоки и минимальные расстояния между блоками. Мягкие предпочтения
- * (позиция блока в дне/неделе с весами) максимизируют score
- * `Σ weight × (1 − |actual − target|)`; при равенстве выбирается более
- * ранняя дата/слот. Уроки не меняют порядок и не пропускаются.
+ * в блоки, минимальные расстояния между блоками, доменные лимиты по весам и
+ * профиль сложности слотов, а также структурные ограничения (уроки подряд,
+ * окна, последовательная нагрузка). Мягкие предпочтения (позиция блока,
+ * `fill_mode`, целевые веса слотов и цель минимума уроков) максимизируют
+ * score; при равенстве выбирается более ранняя дата/слот. Уроки не меняют
+ * порядок и не пропускаются.
  */
 final class CoursePlanner
 {
@@ -43,7 +48,7 @@ final class CoursePlanner
 
     private PlanRules $planRules;
 
-    /** @var list<TimeInterval> */
+    /** @var list<OccupiedSlot> */
     private array $occupied = [];
 
     /** @var array<string, int> */
@@ -52,7 +57,26 @@ final class CoursePlanner
     /** @var array<string, int> */
     private array $occupiedLessonsByWeek = [];
 
-    private ?int $domainMaxLessonsPerDay = null;
+    /** @var array<string, array<int, float>> */
+    private array $occupiedOrdinalsByDate = [];
+
+    /** @var array<string, float> */
+    private array $occupiedWeightsByDate = [];
+
+    /** @var array<string, float> */
+    private array $occupiedWeightsByWeek = [];
+
+    /** @var array<string, array<int, float>> */
+    private array $ownOrdinalsByDate = [];
+
+    /** @var array<string, float> */
+    private array $ownWeightsByDate = [];
+
+    /** @var array<string, float> */
+    private array $ownWeightsByWeek = [];
+
+    /** @var list<float> */
+    private array $lessonWeights = [];
 
     private ?int $domainMaxLessonsPerWeek = null;
 
@@ -84,13 +108,15 @@ final class CoursePlanner
 
     /**
      * @param list<int> $lessonIds упорядоченные уроки курса
-     * @param list<TimeInterval> $occupied уже занятые слоты домена
+     * @param list<OccupiedSlot> $occupied уже занятые слоты домена
      * @param array<int, DateTimeImmutable> $manualStarts ручные постановки
      *        (номер урока с 1 => начало). Их слоты должны быть в $occupied;
      *        метод дополнительно добавляет их к $occupied, если вызывающий
      *        код не сделал этого.
      * @param ScheduleTrace|null $trace подробная трасса только для запроса
      *        объяснения слота; в штатном планировании не передаётся.
+     * @param list<float|null> $lessonWeights веса уроков в порядке lessonIds;
+     *        null — вес не задан, берётся LessonWeight::DEFAULT.
      */
     public function plan(
         array $lessonIds,
@@ -104,6 +130,7 @@ final class CoursePlanner
         int $horizonDays = 730,
         array $manualStarts = [],
         ?ScheduleTrace $trace = null,
+        array $lessonWeights = [],
     ): PlannedSchedule {
         if ($lessonIds === []) {
             throw InvalidPlan::emptyCourse($object->objectId);
@@ -127,10 +154,36 @@ final class CoursePlanner
         $this->daySlotsCache = [];
         $this->domainSlotOrdinalsCache = [];
         $this->weekScaleCache = [];
+        $this->occupied = [];
+        $this->occupiedLessonsByDate = [];
+        $this->occupiedLessonsByWeek = [];
+        $this->occupiedOrdinalsByDate = [];
+        $this->occupiedWeightsByDate = [];
+        $this->occupiedWeightsByWeek = [];
+        $this->ownOrdinalsByDate = [];
+        $this->ownWeightsByDate = [];
+        $this->ownWeightsByWeek = [];
+        $this->lessonWeights = [];
+        foreach (array_values($lessonIds) as $weightIndex => $lessonId) {
+            $this->lessonWeights[$weightIndex] = LessonWeight::resolve(
+                $lessonWeights[$weightIndex] ?? null
+            );
+        }
+
         $this->dayPreference = $planRules->dayPosition();
+        if ($this->dayPreference === null) {
+            $this->dayPreference = match ($rules->fillMode()) {
+                'start' => new PositionPreference(0.0, 1.0),
+                'end' => new PositionPreference(1.0, 1.0),
+                default => null,
+            };
+        }
         $this->weekPreference = $planRules->weekPosition();
         $this->hasScoring = ($this->dayPreference !== null && $this->dayPreference->weight > 0.0)
-            || ($this->weekPreference !== null && $this->weekPreference->weight > 0.0);
+            || ($this->weekPreference !== null && $this->weekPreference->weight > 0.0)
+            || $rules->difficultyProfile()->hasPreferred()
+            || in_array($rules->fillMode(), ['compact'], true)
+            || $this->hasMinLessonGoal($rules);
         $this->comments = [];
         if ($trace !== null) {
             $trace->setHasWeeklyRhythm(!$planRules->weeklyRhythm()->isEmpty());
@@ -143,12 +196,19 @@ final class CoursePlanner
         $manualByIndex = [];
         /** @var list<TimeInterval> $manualIntervals */
         $manualIntervals = [];
+        /** @var list<float> $manualIntervalWeights */
+        $manualIntervalWeights = [];
 
         foreach ($manualStarts as $lessonNumber => $start) {
             $index = $lessonNumber - 1;
             $interval = ManualScheduleIntervals::forStart($start);
-            $manualByIndex[$index] = new PlannedLesson($lessonIds[$index], $interval);
+            $manualByIndex[$index] = new PlannedLesson(
+                $lessonIds[$index],
+                $interval,
+                $this->lessonWeights[$index],
+            );
             $manualIntervals[] = $interval;
+            $manualIntervalWeights[] = $this->lessonWeights[$index];
 
             if ($trace !== null) {
                 $utc = new DateTimeZone('UTC');
@@ -162,16 +222,17 @@ final class CoursePlanner
             }
         }
 
-        foreach ($manualIntervals as $manualInterval) {
+        foreach ($manualIntervals as $manualIndex => $manualInterval) {
             if (!$this->containsInterval($occupied, $manualInterval)) {
-                $occupied[] = $manualInterval;
+                $occupied[] = new OccupiedSlot(
+                    $manualInterval,
+                    $manualIntervalWeights[$manualIndex],
+                );
             }
         }
 
         $this->occupied = $occupied;
 
-        $domainMaxPerDay = $rules->maxLessonsPerDay();
-        $this->domainMaxLessonsPerDay = $domainMaxPerDay > 0 ? $domainMaxPerDay : null;
         $domainMaxPerWeek = $rules->maxLessonsPerWeek();
         $this->domainMaxLessonsPerWeek = $domainMaxPerWeek > 0 ? $domainMaxPerWeek : null;
         $this->maxBreakMinutes = $rules->maxLessonBreakMinutes();
@@ -302,8 +363,15 @@ final class CoursePlanner
                     $trace->addBlock($blockTrace);
                 }
 
+                /** @var list<float> $blockWeights */
+                $blockWeights = [];
+                for ($offset = 0; $offset < $blockSize; $offset++) {
+                    $blockWeights[] = $this->lessonWeights[$indices[$lessonIndex + $offset]];
+                }
+
                 $placement = $this->findPlacement(
                     blockSize: $blockSize,
+                    blockWeights: $blockWeights,
                     aggregation: $aggregation,
                     previousDate: $previousDate,
                     previousEnd: $previousEnd,
@@ -344,8 +412,11 @@ final class CoursePlanner
                     $autoByIndex[$originalIndex] = new PlannedLesson(
                         $lessonIds[$originalIndex],
                         $slot,
+                        $blockWeights[$offset],
                     );
                 }
+
+                $this->recordOwnPlacement($date, $blockSlots, $blockWeights, $placedCount);
 
                 $lessonsByDate[$date->value] = ($lessonsByDate[$date->value] ?? 0) + $placedCount;
                 $lessonsByWeek[$weekKey] = ($lessonsByWeek[$weekKey] ?? 0) + $placedCount;
@@ -609,12 +680,12 @@ final class CoursePlanner
     }
 
     /**
-     * @param list<TimeInterval> $occupied
+     * @param list<OccupiedSlot> $occupied
      */
     private function containsInterval(array $occupied, TimeInterval $interval): bool
     {
         foreach ($occupied as $existing) {
-            if ($existing->equals($interval)) {
+            if ($existing->interval->equals($interval)) {
                 return true;
             }
         }
@@ -629,6 +700,7 @@ final class CoursePlanner
      */
     private function findPlacement(
         int $blockSize,
+        array $blockWeights,
         LessonAggregation $aggregation,
         ?LocalDate $previousDate,
         ?DateTimeImmutable $previousEnd,
@@ -668,6 +740,7 @@ final class CoursePlanner
 
                 $partial = $this->findPlacement(
                     blockSize: $remainingInStartWeek,
+                    blockWeights: array_slice($blockWeights, 0, $remainingInStartWeek),
                     aggregation: $aggregation,
                     previousDate: $previousDate,
                     previousEnd: $previousEnd,
@@ -717,6 +790,15 @@ final class CoursePlanner
         }
         if ($this->weekPreference !== null) {
             $maxPossibleScore += $this->weekPreference->weight;
+        }
+        if ($this->rules->difficultyProfile()->hasPreferred()) {
+            $maxPossibleScore += $blockSize;
+        }
+        if ($this->rules->fillMode() === 'compact') {
+            $maxPossibleScore += 1.0;
+        }
+        if ($this->hasMinLessonGoal($this->rules)) {
+            $maxPossibleScore += 1.0;
         }
 
         for ($date = $scanStart; !$date->isAfter($horizonEnd); $date = $date->addDays(1)) {
@@ -799,14 +881,49 @@ final class CoursePlanner
                 continue;
             }
 
-            if ($this->domainMaxLessonsPerDay !== null) {
+            /** @var list<float> $candidateWeights */
+            $candidateWeights = array_slice($blockWeights, 0, $effectiveBlockSize);
+            $candidateWeightSum = array_sum($candidateWeights);
+
+            $domainMaxLessonsPerDay = $this->rules->maxLessonsPerDayFor($date->weekday());
+            if ($domainMaxLessonsPerDay > 0) {
                 $domainUsedDay = $usedDay + ($this->occupiedLessonsByDate[$date->value] ?? 0);
 
-                if ($domainUsedDay + $effectiveBlockSize > $this->domainMaxLessonsPerDay) {
+                if ($domainUsedDay + $effectiveBlockSize > $domainMaxLessonsPerDay) {
                     $attempt?->skipDate(
                         $date->value,
                         $date->weekday()->shortLabel(),
-                        "День отклонён по `max_lessons_per_day` домена: в дне уроков {$domainUsedDay}, лимит {$this->domainMaxLessonsPerDay}; блок запрашивает {$effectiveBlockSize}.",
+                        "День отклонён по `max_lessons_per_day` домена: в дне уроков {$domainUsedDay}, лимит {$domainMaxLessonsPerDay}; блок запрашивает {$effectiveBlockSize}.",
+                    );
+                    continue;
+                }
+            }
+
+            $maxWeightDay = $this->rules->maxWeightPerDayFor($date->weekday());
+            if ($maxWeightDay > 0.0) {
+                $usedWeightDay = ($this->occupiedWeightsByDate[$date->value] ?? 0.0)
+                    + ($this->ownWeightsByDate[$date->value] ?? 0.0)
+                    + $candidateWeightSum;
+                if ($usedWeightDay > $maxWeightDay + 1e-9) {
+                    $attempt?->skipDate(
+                        $date->value,
+                        $date->weekday()->shortLabel(),
+                        "День отклонён по `max_weight_per_day`: нагрузка {$usedWeightDay}, лимит {$maxWeightDay}.",
+                    );
+                    continue;
+                }
+            }
+
+            $maxWeightWeek = $this->rules->maxWeightPerWeek();
+            if ($maxWeightWeek > 0.0) {
+                $usedWeightWeek = ($this->occupiedWeightsByWeek[$weekKey] ?? 0.0)
+                    + ($this->ownWeightsByWeek[$weekKey] ?? 0.0)
+                    + $candidateWeightSum;
+                if ($usedWeightWeek > $maxWeightWeek + 1e-9) {
+                    $attempt?->skipDate(
+                        $date->value,
+                        $date->weekday()->shortLabel(),
+                        "День отклонён по `max_weight_per_week`: нагрузка {$usedWeightWeek}, лимит {$maxWeightWeek}.",
                     );
                     continue;
                 }
@@ -868,15 +985,103 @@ final class CoursePlanner
                     continue;
                 }
 
-                if (!$this->planRules->weeklyRhythm()->isEmpty()) {
-                    $ordinals = $this->domainSlotOrdinalsForDate($date);
-                    $lessonOrdinal = $ordinals[$firstSlot->start->getTimestamp()] ?? null;
+                $ordinals = $this->domainSlotOrdinalsForDate($date);
+                $lessonOrdinal = $ordinals[$firstSlot->start->getTimestamp()] ?? null;
 
-                    if ($lessonOrdinal === null
+                if (!$this->planRules->weeklyRhythm()->isEmpty()
+                    && ($lessonOrdinal === null
                         || !$this->planRules->weeklyRhythm()->allows(
                             $date->weekday(),
                             $lessonOrdinal,
-                        )
+                        ))
+                ) {
+                    if ($attempt !== null) {
+                        $attempt->rejectSlot(
+                            date: $date->value,
+                            weekday: $date->weekday()->shortLabel(),
+                            startLocal: $firstSlot->start->setTimezone($attemptTz)->format('H:i'),
+                            endLocal: $firstSlot->end->setTimezone($attemptTz)->format('H:i'),
+                            effectiveSize: $effectiveBlockSize,
+                            reason: 'Старт отклонён по `weeklyRhythm`: позиция не входит в разрешённые старты.',
+                        );
+                    }
+
+                    continue;
+                }
+
+                $blockSlots = array_slice($daySlots, $index, $effectiveBlockSize);
+                $blockOrdinals = [];
+                $blockOrdinalWeights = [];
+                $profileAllowed = true;
+                $profile = $this->rules->difficultyProfile();
+
+                if (!$profile->isEmpty()) {
+                    foreach ($blockSlots as $offset => $slot) {
+                        $ordinal = $ordinals[$slot->start->getTimestamp()] ?? null;
+                        $blockOrdinals[$offset] = $ordinal;
+                        if ($ordinal === null) {
+                            continue;
+                        }
+
+                        if ($profile->isForbidden($date->weekday(), $ordinal)) {
+                            $profileAllowed = false;
+                            break;
+                        }
+
+                        $maxWeight = $profile->maxWeight($date->weekday(), $ordinal);
+                        if ($maxWeight !== null
+                            && $maxWeight > 0.0
+                            && $candidateWeights[$offset] > $maxWeight + 1e-9
+                        ) {
+                            $profileAllowed = false;
+                            break;
+                        }
+
+                        $blockOrdinalWeights[$ordinal] = $candidateWeights[$offset];
+                    }
+                } else {
+                    foreach ($blockSlots as $offset => $slot) {
+                        $ordinal = $ordinals[$slot->start->getTimestamp()] ?? null;
+                        $blockOrdinals[$offset] = $ordinal;
+                        if ($ordinal !== null) {
+                            $blockOrdinalWeights[$ordinal] = $candidateWeights[$offset];
+                        }
+                    }
+                }
+
+                if (!$profileAllowed) {
+                    if ($attempt !== null) {
+                        $attempt->rejectSlot(
+                            date: $date->value,
+                            weekday: $date->weekday()->shortLabel(),
+                            startLocal: $firstSlot->start->setTimezone($attemptTz)->format('H:i'),
+                            endLocal: $firstSlot->end->setTimezone($attemptTz)->format('H:i'),
+                            effectiveSize: $effectiveBlockSize,
+                            reason: 'Старт отклонён по `slot_difficulty`: слот запрещён или вес урока выше потолка.',
+                        );
+                    }
+
+                    continue;
+                }
+
+                $constraints = $this->rules->constraints();
+                $maxConsecutive = $constraints->maxConsecutiveLessons();
+                $maxWindowsDay = $constraints->maxWindowsPerDay();
+                $maxWindowsWeek = $constraints->maxWindowsPerWeek();
+                $sequence = $constraints->sequence();
+                $compact = $this->rules->fillMode() === 'compact';
+                $needsDayMetrics = $maxConsecutive > 0
+                    || $maxWindowsDay > 0
+                    || $maxWindowsWeek > 0
+                    || $sequence !== null
+                    || $compact;
+                $dayWindows = 0;
+
+                if ($needsDayMetrics) {
+                    $occupiedAfter = $this->occupiedOrdinalsAfter($date, $blockOrdinalWeights);
+
+                    if ($maxConsecutive > 0
+                        && $this->longestConsecutiveRun($occupiedAfter) > $maxConsecutive
                     ) {
                         if ($attempt !== null) {
                             $attempt->rejectSlot(
@@ -885,7 +1090,60 @@ final class CoursePlanner
                                 startLocal: $firstSlot->start->setTimezone($attemptTz)->format('H:i'),
                                 endLocal: $firstSlot->end->setTimezone($attemptTz)->format('H:i'),
                                 effectiveSize: $effectiveBlockSize,
-                                reason: 'Старт отклонён по `weeklyRhythm`: позиция не входит в разрешённые старты.',
+                                reason: 'Старт отклонён по `max_consecutive_lessons`: превышено число уроков подряд.',
+                            );
+                        }
+
+                        continue;
+                    }
+
+                    if ($sequence !== null
+                        && $this->violatesSequence($occupiedAfter, $sequence)
+                    ) {
+                        if ($attempt !== null) {
+                            $attempt->rejectSlot(
+                                date: $date->value,
+                                weekday: $date->weekday()->shortLabel(),
+                                startLocal: $firstSlot->start->setTimezone($attemptTz)->format('H:i'),
+                                endLocal: $firstSlot->end->setTimezone($attemptTz)->format('H:i'),
+                                effectiveSize: $effectiveBlockSize,
+                                reason: 'Старт отклонён по `sequence`: превышен предел суммарного веса последовательных уроков.',
+                            );
+                        }
+
+                        continue;
+                    }
+
+                    if ($maxWindowsDay > 0 || $compact) {
+                        $dayWindows = $this->windowsForDate($date, $blockOrdinalWeights);
+                        if ($maxWindowsDay > 0 && $dayWindows > $maxWindowsDay) {
+                            if ($attempt !== null) {
+                                $attempt->rejectSlot(
+                                    date: $date->value,
+                                    weekday: $date->weekday()->shortLabel(),
+                                    startLocal: $firstSlot->start->setTimezone($attemptTz)->format('H:i'),
+                                    endLocal: $firstSlot->end->setTimezone($attemptTz)->format('H:i'),
+                                    effectiveSize: $effectiveBlockSize,
+                                    reason: 'Старт отклонён по `max_windows_per_day`: превышено число окон.',
+                                );
+                            }
+
+                            continue;
+                        }
+                    }
+
+                    if ($maxWindowsWeek > 0
+                        && $this->windowsForWeek($date, $blockOrdinalWeights) > $maxWindowsWeek
+                    ) {
+                        if ($attempt !== null) {
+                            $attempt->rejectSlot(
+                                date: $date->value,
+                                weekday: $date->weekday()->shortLabel(),
+                                startLocal: $firstSlot->start->getTimezone($attemptTz)->format('H:i'),
+                                endLocal: $blockSlots[count($blockSlots) - 1]
+                                    ->end->setTimezone($attemptTz)->format('H:i'),
+                                effectiveSize: $effectiveBlockSize,
+                                reason: 'Старт отклонён по `max_windows_per_week`: превышено число окон.',
                             );
                         }
 
@@ -894,10 +1152,20 @@ final class CoursePlanner
                 }
 
                 $score = $this->hasScoring
-                    ? $this->scoreCandidate($date, $firstSlot, $daySlots)
+                    ? $this->scoreCandidate(
+                        date: $date,
+                        blockSlots: $blockSlots,
+                        daySlots: $daySlots,
+                        blockWeights: $candidateWeights,
+                        blockOrdinals: $blockOrdinals,
+                        dayWindows: $dayWindows,
+                        lessonsAfterCandidate: $usedDay
+                            + ($this->occupiedLessonsByDate[$date->value] ?? 0)
+                            + $effectiveBlockSize,
+                        effectiveBlockSize: $effectiveBlockSize,
+                    )
                     : 0.0;
 
-                $blockSlots = array_slice($daySlots, $index, $effectiveBlockSize);
                 $candidateIndex = null;
 
                 if ($attempt !== null) {
@@ -958,17 +1226,222 @@ final class CoursePlanner
     {
         $this->occupiedLessonsByDate = [];
         $this->occupiedLessonsByWeek = [];
+        $this->occupiedOrdinalsByDate = [];
+        $this->occupiedWeightsByDate = [];
+        $this->occupiedWeightsByWeek = [];
         $tz = $this->timezone->toDateTimeZone();
 
-        foreach ($this->occupied as $interval) {
+        foreach ($this->occupied as $occupiedSlot) {
+            $interval = $occupiedSlot->interval;
             $date = LocalDate::fromDateTime($interval->start, $tz);
             $weekKey = $date->startOfWeek()->value;
+            $weight = $occupiedSlot->weight;
 
             $this->occupiedLessonsByDate[$date->value] =
                 ($this->occupiedLessonsByDate[$date->value] ?? 0) + 1;
             $this->occupiedLessonsByWeek[$weekKey] =
                 ($this->occupiedLessonsByWeek[$weekKey] ?? 0) + 1;
+            $this->occupiedWeightsByDate[$date->value] =
+                ($this->occupiedWeightsByDate[$date->value] ?? 0.0) + $weight;
+            $this->occupiedWeightsByWeek[$weekKey] =
+                ($this->occupiedWeightsByWeek[$weekKey] ?? 0.0) + $weight;
+
+            $ordinals = $this->domainSlotOrdinalsForDate($date);
+            $ordinal = $ordinals[$interval->start->getTimestamp()] ?? null;
+            if ($ordinal !== null) {
+                $this->occupiedOrdinalsByDate[$date->value][$ordinal] =
+                    ($this->occupiedOrdinalsByDate[$date->value][$ordinal] ?? 0.0) + $weight;
+            }
         }
+    }
+
+    /**
+     * Учесть автоматически размещённые уроки текущего плана в занятости
+     * домена для последующих кандидатов.
+     *
+     * @param list<TimeInterval> $blockSlots
+     * @param list<float> $blockWeights
+     */
+    private function recordOwnPlacement(
+        LocalDate $date,
+        array $blockSlots,
+        array $blockWeights,
+        int $placedCount,
+    ): void {
+        $ordinals = $this->domainSlotOrdinalsForDate($date);
+        $weekKey = $date->startOfWeek()->value;
+
+        for ($offset = 0; $offset < $placedCount; $offset++) {
+            $weight = $blockWeights[$offset];
+            $this->ownWeightsByDate[$date->value] =
+                ($this->ownWeightsByDate[$date->value] ?? 0.0) + $weight;
+            $this->ownWeightsByWeek[$weekKey] =
+                ($this->ownWeightsByWeek[$weekKey] ?? 0.0) + $weight;
+
+            $ordinal = $ordinals[$blockSlots[$offset]->start->getTimestamp()] ?? null;
+            if ($ordinal !== null) {
+                $this->ownOrdinalsByDate[$date->value][$ordinal] =
+                    ($this->ownOrdinalsByDate[$date->value][$ordinal] ?? 0.0) + $weight;
+            }
+        }
+    }
+
+    private function hasMinLessonGoal(ScheduleRules $rules): bool
+    {
+        foreach (Weekday::cases() as $weekday) {
+            if ($rules->minLessonsPerDayFor($weekday) > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<int, float> $extraOrdinals
+     * @return array<int, float>
+     */
+    private function occupiedOrdinalsAfter(LocalDate $date, array $extraOrdinals): array
+    {
+        $result = $this->occupiedOrdinalsByDate[$date->value] ?? [];
+
+        foreach ($this->ownOrdinalsByDate[$date->value] ?? [] as $ordinal => $weight) {
+            $result[$ordinal] = ($result[$ordinal] ?? 0.0) + $weight;
+        }
+        foreach ($extraOrdinals as $ordinal => $weight) {
+            $result[$ordinal] = ($result[$ordinal] ?? 0.0) + $weight;
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<int, float> $occupiedOrdinals
+     */
+    private function longestConsecutiveRun(array $occupiedOrdinals): int
+    {
+        if ($occupiedOrdinals === []) {
+            return 0;
+        }
+
+        $ordinals = array_keys($occupiedOrdinals);
+        sort($ordinals, SORT_NUMERIC);
+
+        $longest = 1;
+        $current = 1;
+        for ($i = 1, $count = count($ordinals); $i < $count; $i++) {
+            if ($ordinals[$i] === $ordinals[$i - 1] + 1) {
+                $current++;
+            } else {
+                $current = 1;
+            }
+            $longest = max($longest, $current);
+        }
+
+        return $longest;
+    }
+
+    /**
+     * @param array<int, float> $occupiedOrdinals
+     */
+    private function violatesSequence(
+        array $occupiedOrdinals,
+        SequenceWeightLimit $limit,
+    ): bool {
+        if ($occupiedOrdinals === []) {
+            return false;
+        }
+
+        $ordinals = array_keys($occupiedOrdinals);
+        sort($ordinals, SORT_NUMERIC);
+
+        $run = [];
+        $runs = [];
+        foreach ($ordinals as $ordinal) {
+            if ($run !== [] && $ordinal !== $run[count($run) - 1] + 1) {
+                $runs[] = $run;
+                $run = [];
+            }
+            $run[] = $ordinal;
+        }
+        if ($run !== []) {
+            $runs[] = $run;
+        }
+
+        foreach ($runs as $run) {
+            $length = count($run);
+            if ($length < $limit->size) {
+                continue;
+            }
+            for ($start = 0; $start + $limit->size <= $length; $start++) {
+                $sum = 0.0;
+                for ($i = 0; $i < $limit->size; $i++) {
+                    $sum += $occupiedOrdinals[$run[$start + $i]];
+                }
+                if ($sum > $limit->maxWeight + 1e-9) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<int, float> $extraOrdinals
+     */
+    private function windowsForDate(LocalDate $date, array $extraOrdinals): int
+    {
+        $ordinalsByTimestamp = $this->domainSlotOrdinalsForDate($date);
+        if ($ordinalsByTimestamp === []) {
+            return 0;
+        }
+
+        $occupied = $this->occupiedOrdinalsAfter($date, $extraOrdinals);
+        if ($occupied === []) {
+            return 0;
+        }
+
+        $profile = $this->rules->difficultyProfile();
+        $weekday = $date->weekday();
+        $available = [];
+        foreach ($ordinalsByTimestamp as $ordinal) {
+            if (!$profile->isForbidden($weekday, $ordinal)) {
+                $available[$ordinal] = true;
+            }
+        }
+
+        $occupiedOrdinals = array_keys($occupied);
+        $min = min($occupiedOrdinals);
+        $max = max($occupiedOrdinals);
+
+        $windows = 0;
+        foreach (array_keys($available) as $ordinal) {
+            if ($ordinal > $min && $ordinal < $max && !isset($occupied[$ordinal])) {
+                $windows++;
+            }
+        }
+
+        return $windows;
+    }
+
+    /**
+     * @param array<int, float> $extraOrdinals
+     */
+    private function windowsForWeek(LocalDate $date, array $extraOrdinals): int
+    {
+        $weekStart = $date->startOfWeek();
+        $windows = 0;
+
+        for ($offset = 0; $offset < 7; $offset++) {
+            $day = $weekStart->addDays($offset);
+            $windows += $this->windowsForDate(
+                $day,
+                $day->equals($date) ? $extraOrdinals : [],
+            );
+        }
+
+        return $windows;
     }
 
     /**
@@ -1020,14 +1493,23 @@ final class CoursePlanner
     }
 
     /**
+     * @param list<TimeInterval> $blockSlots
      * @param list<TimeInterval> $daySlots
+     * @param list<float> $blockWeights
+     * @param array<int, int|null> $blockOrdinals
      */
     private function scoreCandidate(
         LocalDate $date,
-        TimeInterval $firstSlot,
+        array $blockSlots,
         array $daySlots,
+        array $blockWeights,
+        array $blockOrdinals,
+        int $dayWindows,
+        int $lessonsAfterCandidate,
+        int $effectiveBlockSize,
     ): float {
         $score = 0.0;
+        $firstSlot = $blockSlots[0];
 
         if ($this->dayPreference !== null && $this->dayPreference->weight > 0.0) {
             $firstDay = $daySlots[0]->start->getTimestamp();
@@ -1042,6 +1524,33 @@ final class CoursePlanner
             $position = $this->position($firstSlot->start->getTimestamp(), $firstWeek, $lastWeek);
             $score += $this->weekPreference->weight
                 * (1.0 - abs($position - $this->weekPreference->value));
+        }
+
+        $fillMode = $this->rules->fillMode();
+        if ($fillMode === 'compact') {
+            $score += 1.0 / (1.0 + $dayWindows);
+        }
+
+        $minLessons = $this->rules->minLessonsPerDayFor($date->weekday());
+        if ($minLessons > 0 && $lessonsAfterCandidate < $minLessons) {
+            // Цель по минимуму уроков: мягко поощряем ещё не заполненный день.
+            $score += 1.0;
+        }
+
+        $profile = $this->rules->difficultyProfile();
+        if ($profile->hasPreferred()) {
+            for ($offset = 0; $offset < $effectiveBlockSize; $offset++) {
+                $ordinal = $blockOrdinals[$offset] ?? null;
+                if ($ordinal === null) {
+                    continue;
+                }
+                $target = $profile->preferredWeight($date->weekday(), $ordinal);
+                if ($target === null) {
+                    continue;
+                }
+                // Чем ближе вес урока к целевому, тем выше вклад (0..1).
+                $score += 1.0 / (1.0 + abs($blockWeights[$offset] - $target));
+            }
         }
 
         return $score;
@@ -1123,6 +1632,7 @@ final class CoursePlanner
             planRules: PlanRules::none(),
             object: $this->object,
             occupied: [],
+            cycleAnchor: $this->startDate,
         )->slots();
 
         $ordinals = [];

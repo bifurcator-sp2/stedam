@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\BlockTypeController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\CountryController;
 use App\Http\Controllers\Api\CoursesController;
+use App\Http\Controllers\Api\CycleOverridesController;
 use App\Http\Controllers\Api\DeviceAccessController;
 use App\Http\Controllers\Api\ImpersonationController;
 use App\Http\Controllers\Api\LearnController;
@@ -270,6 +271,30 @@ Route::middleware('auth:sanctum')->prefix('learn-domains')->group(function () {
     Route::put('/{id}/rule', [$c, 'updateRule'])
         ->whereNumber('id')
         ->name('api.learn-domains.rule.update');
+
+    // Ручные перестановки уроков в n-недельном штампе (cycleOverrides).
+    $overrides = CycleOverridesController::class;
+    Route::get('/{id}/cycle-overrides', [$overrides, 'index'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.cycle-overrides.index');
+    Route::match(['put', 'patch'], '/{id}/cycle-overrides', [$overrides, 'replace'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.cycle-overrides.replace');
+    Route::delete('/{id}/cycle-overrides', [$overrides, 'clear'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.cycle-overrides.clear');
+    Route::post('/{id}/cycle-overrides/move', [$overrides, 'move'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.cycle-overrides.move');
+    Route::post('/{id}/cycle-overrides/remove', [$overrides, 'remove'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.cycle-overrides.remove');
+    Route::post('/{id}/cycle-overrides/add', [$overrides, 'add'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.cycle-overrides.add');
+    Route::post('/{id}/cycle-overrides/swap', [$overrides, 'swap'])
+        ->whereNumber('id')
+        ->name('api.learn-domains.cycle-overrides.swap');
 });
 
 // Учебные планы, записи учеников, self-enrollment и прогресс плана.
@@ -313,10 +338,17 @@ Route::middleware('auth:sanctum')->prefix('schedule')->group(function () {
     Route::get('/matrix', [$c, 'matrix'])->name('api.schedule.matrix');
     Route::get('/holiday-sets', [$c, 'holidaySets'])->name('api.schedule.holiday-sets');
     Route::get('/holidays', [$c, 'holidaySets'])->name('api.schedule.holidays');
+    Route::get('/domain-templates', [$c, 'domainTemplates'])->name('api.schedule.domain-templates');
+    Route::get('/domain-templates/{key}', [$c, 'domainTemplate'])
+        ->where('key', '[a-z0-9_-]+')
+        ->name('api.schedule.domain-template');
     Route::get('/conflicts', [$c, 'conflicts'])->name('api.schedule.conflicts');
     Route::get('/domains/{domainId}/conflicts', [$c, 'domainConflicts'])
         ->whereNumber('domainId')
         ->name('api.schedule.domain-conflicts');
+    Route::get('/domains/{domainId}/planning-report', [$c, 'planningReport'])
+        ->whereNumber('domainId')
+        ->name('api.schedule.domain-planning-report');
     Route::post('/sandbox/preview', [$c, 'sandboxPreview'])
         ->name('api.schedule.sandbox.preview');
     Route::match(['get', 'post'], '/cycle-template', [$c, 'cycleTemplate'])

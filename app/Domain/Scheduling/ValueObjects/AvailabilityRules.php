@@ -178,7 +178,7 @@ final readonly class AvailabilityRules
     public function hasExplicitAllowFor(LocalDate $date): bool
     {
         foreach ($this->availableDateRanges as $range) {
-            if ($range->contains($date)) {
+            if ($range->matches($date)) {
                 return true;
             }
         }
@@ -205,6 +205,14 @@ final readonly class AvailabilityRules
         foreach ($this->unavailableSlots as $blocked) {
             if ($blocked->date->equals($date)) {
                 foreach ($blocked->windows as $window) {
+                    $windows[] = $window;
+                }
+            }
+        }
+
+        foreach ($this->unavailableDateRanges as $range) {
+            if ($range->matches($date) && $range->windows !== null) {
+                foreach ($range->windows as $window) {
                     $windows[] = $window;
                 }
             }
@@ -302,7 +310,7 @@ final readonly class AvailabilityRules
         $hasExplicitWindows = false;
 
         foreach ($this->availableDateRanges as $range) {
-            if (!$range->contains($date)) {
+            if (!$range->matches($date)) {
                 continue;
             }
 
@@ -400,7 +408,7 @@ final readonly class AvailabilityRules
         }
 
         foreach ($this->unavailableDateRanges as $range) {
-            if ($range->contains($date)) {
+            if ($range->windows === null && $range->matches($date)) {
                 return true;
             }
         }

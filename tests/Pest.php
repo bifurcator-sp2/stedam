@@ -15,6 +15,18 @@ uses()->beforeEach(function (): void {
     TestCase::prepareFakeDisks();
 })->in('Feature');
 
+if (!function_exists('occupiedSlot')) {
+    /**
+     * Занятый слот домена для unit-тестов планировщика.
+     */
+    function occupiedSlot(
+        \App\Domain\Scheduling\ValueObjects\TimeInterval $interval,
+        float $weight = \App\Domain\Scheduling\ValueObjects\LessonWeight::DEFAULT,
+    ): \App\Domain\Scheduling\ValueObjects\OccupiedSlot {
+        return new \App\Domain\Scheduling\ValueObjects\OccupiedSlot($interval, $weight);
+    }
+}
+
 if (!function_exists('legacyHourlyDomainRules')) {
     /**
      * Legacy-правила домена с окнами 08:00–14:00 и часовыми слотами.

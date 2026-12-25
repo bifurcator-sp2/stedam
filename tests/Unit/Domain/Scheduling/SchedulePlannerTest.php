@@ -141,10 +141,10 @@ it('учитывает дневную ёмкость домена вместе �
     $moscow = new DateTimeZone('Europe/Moscow');
 
     $occupied = [
-        new TimeInterval(
+        occupiedSlot(new TimeInterval(
             new DateTimeImmutable('2026-12-17 08:00:00', $moscow),
             new DateTimeImmutable('2026-12-17 09:00:00', $moscow),
-        ),
+        )),
     ];
 
     $result = $planner->slotsFor(
@@ -213,6 +213,10 @@ it('предметное правило ограничивает окна', func
 
     $rules = ScheduleRules::fromArray([
         'version' => 1,
+        'availability' => [[
+            'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
+            'windows' => [['from' => '08:00', 'to' => '14:00']],
+        ]],
         'subjects' => [[
             'object' => 'course',
             'object_id' => 42,

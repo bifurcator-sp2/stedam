@@ -113,6 +113,89 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Шаблоны настроек учебного домена
+    |--------------------------------------------------------------------------
+    |
+    | Предсохранённые варианты правил (docs/scheduler.md §2.4.4). Возвращаются
+    | фронтенду через GET /api/schedule/domain-templates. Каждый шаблон — полный
+    | валидный набор ScheduleRules; применение заменяет rules домена.
+    |
+    */
+    'domain_templates' => [
+        'school' => [
+            'title' => 'Школа',
+            'description' => 'Уроки по 45 минут, 8 занятий в день, длинные перемены после 2 и 3 урока.',
+            'rules' => [
+                'version' => 1,
+                'availability_mode' => 'lessons_breaks',
+                'lesson_schedule' => [
+                    'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
+                    'weeks' => [[
+                        'start_time' => '08:00',
+                        'lessons' => [
+                            ['duration' => 45, 'break' => 10],
+                            ['duration' => 45, 'break' => 20],
+                            ['duration' => 45, 'break' => 20],
+                            ['duration' => 45, 'break' => 10],
+                            ['duration' => 45, 'break' => 10],
+                            ['duration' => 45, 'break' => 10],
+                            ['duration' => 45, 'break' => 10],
+                            ['duration' => 45, 'break' => 10],
+                        ],
+                    ]],
+                ],
+                'limits' => ['max_lessons_per_day' => 8],
+            ],
+        ],
+        'college' => [
+            'title' => 'Колледж',
+            'description' => 'Уроки по 35 минут, 6 занятий в день, перемена 15 минут после 3 урока.',
+            'rules' => [
+                'version' => 1,
+                'availability_mode' => 'lessons_breaks',
+                'lesson_schedule' => [
+                    'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
+                    'weeks' => [[
+                        'start_time' => '08:00',
+                        'lessons' => [
+                            ['duration' => 35, 'break' => 10],
+                            ['duration' => 35, 'break' => 10],
+                            ['duration' => 35, 'break' => 15],
+                            ['duration' => 35, 'break' => 10],
+                            ['duration' => 35, 'break' => 10],
+                            ['duration' => 35, 'break' => 10],
+                        ],
+                    ]],
+                ],
+                'limits' => ['max_lessons_per_day' => 6],
+            ],
+        ],
+        'university' => [
+            'title' => 'Вуз',
+            'description' => 'Пары по 90 минут, 5 занятий в день, перерыв 40 минут после 2 занятия.',
+            'rules' => [
+                'version' => 1,
+                'availability_mode' => 'lessons_breaks',
+                'lesson_schedule' => [
+                    'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
+                    'weeks' => [[
+                        'start_time' => '08:00',
+                        'lessons' => [
+                            ['duration' => 90, 'break' => 15],
+                            ['duration' => 90, 'break' => 40],
+                            ['duration' => 90, 'break' => 15],
+                            ['duration' => 90, 'break' => 15],
+                            ['duration' => 90, 'break' => 15],
+                        ],
+                    ]],
+                ],
+                'limits' => ['max_lessons_per_day' => 5],
+            ],
+        ],
+    ],
+
     // Предел, за которым CoursePlanner выбрасывает доменную ошибку
     // (docs/scheduler.md §2.5.3).
     'horizon_days' => 730,

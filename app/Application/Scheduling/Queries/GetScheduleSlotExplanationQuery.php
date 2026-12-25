@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Scheduling\Queries;
 
+use App\Application\Scheduling\DTOs\SandboxCycleOverrides;
 use App\Application\Scheduling\DTOs\SandboxVirtualPlan;
 use App\Application\Scheduling\DTOs\ScheduleSandboxEntry;
 use App\Application\Scheduling\DTOs\ScheduleSandboxSlot;
@@ -36,6 +37,7 @@ final readonly class GetScheduleSlotExplanationQuery
         LocalDate $date,
         string $startLocal,
         array $virtualPlans,
+        ?SandboxCycleOverrides $virtualCycleOverrides = null,
     ): ScheduleSlotExplanation {
         $traces = new ScheduleTraceCollection();
         $preview = $this->previewQuery->execute(
@@ -44,6 +46,7 @@ final readonly class GetScheduleSlotExplanationQuery
             dateTo: $date,
             virtualPlans: $virtualPlans,
             traces: $traces,
+            virtualCycleOverrides: $virtualCycleOverrides,
         );
 
         $targetDay = null;

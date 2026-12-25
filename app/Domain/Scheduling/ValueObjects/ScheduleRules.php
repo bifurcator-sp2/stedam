@@ -16,19 +16,30 @@ use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
  *  - unavailable_date_ranges / unavailable_dates — запрещённые даты;
  *  - unavailable_slots — запрещённые слоты конкретных дат;
  *  - limits.max_minutes_per_day — дневная ёмкость домена в минутах;
- *  - limits.max_lessons_per_day — максимум уроков домена в день;
+ *  - limits.max_lessons_per_day — максимум уроков домена в день (общий);
  *  - limits.max_lessons_per_week — максимум уроков домена в неделю;
- *    для всех лимитов 0 означает «не учитывать при планировании»;
+ *  - limits.min_lessons_per_day — цель по минимуму уроков в день;
+ *  - limits.max_weight_per_day / max_weight_per_week — предел нагрузки;
+ *  - limits.by_weekday — переопределения max/min уроков и max веса по дням;
+ *    для всех лимитов и целей 0 означает «не учитывать»;
+ *  - slot_difficulty — жёсткий потолок и целевой вес урока по слоту;
+ *  - constraints — максимум уроков подряд, окна и последовательная нагрузка;
+ *  - fill_mode — режим заполнения (free | compact | start | end | full);
  *  - subjects — предметные ограничения;
  *  - availability_mode — явный способ слотов: windows | lessons_breaks
  *    (отсутствие — legacy-окна);
  *  - lesson_schedule — расписание уроков по неделям цикла (для lessons_breaks);
- *  - periodical — настройки периодичности расписания домена.
+ *  - periodical — настройки периодичности расписания домена;
+ *  - cycleOverrides — ручные правки n-недельного штампа периодичного домена
+ *    (перенос/удаление/добавление уроков с полным приоритетом над правилами).
  */
 final readonly class ScheduleRules
 {
+    public const array FILL_MODES = ['free', 'compact', 'start', 'end', 'full'];
+
     /**
      * @param list<SubjectConstraint> $subjects
+     * @param array<string, array{max_lessons?: int, min_lessons?: int, max_weight?: float}> $weekdayLimits
      */
     private function __construct(
         private AvailabilityRules $availability,
@@ -37,18 +48,49 @@ final readonly class ScheduleRules
         private ?int $maxLessonsPerWeek,
         private array $subjects,
         private PeriodicalRules $periodical,
-        private ?AvailabilityMode $availabilityMode = null,
-        private ?LessonSchedule $lessonSchedule = null,
-        private bool $periodicalExplicit = false,
-        private array $holidays = [],
+        private ?AvailabilityMode $availabilityMode,
+        private ?LessonSchedule $lessonSchedule,
+        private bool $periodicalExplicit,
+        private array $holidays,
+        private int $minLessonsPerDay,
+        private float $maxWeightPerDay,
+        private float $maxWeightPerWeek,
+        private array $weekdayLimits,
+        private SlotDifficultyProfile $difficultyProfile,
+        private SchedulingConstraints $constraints,
+        private CycleOverrides $cycleOverrides,
+        private string $fillMode = 'free',
     ) {
+        if (!in_array($fillMode, self::FILL_MODES, true)) {
+            throw new InvalidScheduleConstraint("Unknown fill_mode: {$fillMode}");
+        }
+
+        // Нельзя требовать минимум больше жёсткого максимума уроков.
+        foreach (Weekday::cases() as $weekday) {
+            $max = $this->maxLessonsPerDayFor($weekday);
+            $min = $this->minLessonsPerDayFor($weekday);
+            if ($max > 0 && $min > $max) {
+                throw new InvalidScheduleConstraint(
+                    "limits minimum lessons per day exceeds maximum for {$weekday->value}"
+                );
+            }
+        }
+
         $hasActiveLimit = ($maxMinutesPerDay !== null && $maxMinutesPerDay > 0)
             || ($maxLessonsPerDay !== null && $maxLessonsPerDay > 0)
-            || ($maxLessonsPerWeek !== null && $maxLessonsPerWeek > 0);
+            || ($maxLessonsPerWeek !== null && $maxLessonsPerWeek > 0)
+            || $maxWeightPerDay > 0.0
+            || $maxWeightPerWeek > 0.0;
+
+        foreach ($weekdayLimits as $limit) {
+            if (($limit['max_lessons'] ?? 0) > 0 || ($limit['max_weight'] ?? 0.0) > 0.0) {
+                $hasActiveLimit = true;
+            }
+        }
 
         if (!$hasActiveLimit) {
             throw new InvalidScheduleConstraint(
-                'At least one of limits.max_minutes_per_day, limits.max_lessons_per_day, limits.max_lessons_per_week must be greater than 0'
+                'At least one active max limit is required (limits.max_minutes_per_day, max_lessons_per_day, max_lessons_per_week, max_weight_per_day, max_weight_per_week or weekday max limit must be greater than 0)'
             );
         }
     }
@@ -72,6 +114,10 @@ final readonly class ScheduleRules
             'availability_mode',
             'lesson_schedule',
             'holidays',
+            'slot_difficulty',
+            'constraints',
+            'fill_mode',
+            'cycleOverrides',
         ]);
 
         if (!array_key_exists('version', $data) || $data['version'] !== 1) {
@@ -126,6 +172,10 @@ final readonly class ScheduleRules
             'max_minutes_per_day',
             'max_lessons_per_day',
             'max_lessons_per_week',
+            'min_lessons_per_day',
+            'max_weight_per_day',
+            'max_weight_per_week',
+            'by_weekday',
         ]);
 
         $maxMinutes = $limits['max_minutes_per_day'] ?? null;
@@ -149,19 +199,18 @@ final readonly class ScheduleRules
             throw new InvalidScheduleConstraint('max_lessons_per_week must be a non-negative integer');
         }
 
+        $minLessonsPerDay = $limits['min_lessons_per_day'] ?? 0;
+        if (!is_int($minLessonsPerDay) || $minLessonsPerDay < 0) {
+            throw new InvalidScheduleConstraint('min_lessons_per_day must be a non-negative integer');
+        }
+
+        $maxWeightPerDay = self::nonNegativeNumber($limits['max_weight_per_day'] ?? 0, 'max_weight_per_day');
+        $maxWeightPerWeek = self::nonNegativeNumber($limits['max_weight_per_week'] ?? 0, 'max_weight_per_week');
+        $weekdayLimits = self::parseWeekdayLimits($limits['by_weekday'] ?? []);
+
         $subjectsData = $data['subjects'] ?? [];
         if (!is_array($subjectsData)) {
             throw new InvalidScheduleConstraint('subjects must be an array');
-        }
-
-        $hasActiveLimit = ($maxMinutes !== null && $maxMinutes > 0)
-            || ($maxLessonsPerDay !== null && $maxLessonsPerDay > 0)
-            || ($maxLessonsPerWeek !== null && $maxLessonsPerWeek > 0);
-
-        if (!$hasActiveLimit) {
-            throw new InvalidScheduleConstraint(
-                'At least one of limits.max_minutes_per_day, limits.max_lessons_per_day, limits.max_lessons_per_week must be greater than 0'
-            );
         }
 
         $periodicalData = $data['periodical'] ?? [];
@@ -263,6 +312,32 @@ final readonly class ScheduleRules
             );
         }
 
+        $difficultyProfile = SlotDifficultyProfile::empty();
+        if (array_key_exists('slot_difficulty', $data)) {
+            if (!is_array($data['slot_difficulty'])) {
+                throw new InvalidScheduleConstraint('slot_difficulty must be an object');
+            }
+            $difficultyProfile = SlotDifficultyProfile::fromArray($data['slot_difficulty']);
+        }
+
+        $constraints = SchedulingConstraints::none();
+        if (array_key_exists('constraints', $data)) {
+            if (!is_array($data['constraints'])) {
+                throw new InvalidScheduleConstraint('constraints must be an object');
+            }
+            $constraints = SchedulingConstraints::fromArray($data['constraints']);
+        }
+
+        $fillMode = $data['fill_mode'] ?? 'free';
+        if (!is_string($fillMode) || !in_array($fillMode, self::FILL_MODES, true)) {
+            throw new InvalidScheduleConstraint('fill_mode must be one of: ' . implode(', ', self::FILL_MODES));
+        }
+
+        $cycleOverrides = CycleOverrides::empty();
+        if (array_key_exists('cycleOverrides', $data)) {
+            $cycleOverrides = CycleOverrides::fromArray($data['cycleOverrides']);
+        }
+
         return new self(
             AvailabilityRules::fromArray(
                 availability: $availability,
@@ -288,6 +363,14 @@ final readonly class ScheduleRules
             $lessonSchedule,
             array_key_exists('periodical', $data),
             $holidays,
+            $minLessonsPerDay,
+            $maxWeightPerDay,
+            $maxWeightPerWeek,
+            $weekdayLimits,
+            $difficultyProfile,
+            $constraints,
+            $cycleOverrides,
+            $fillMode,
         );
     }
 
@@ -342,6 +425,15 @@ final readonly class ScheduleRules
             AvailabilityMode::LessonsBreaks,
             $defaultLessonSchedule,
             true,
+            [],
+            0,
+            0.0,
+            0.0,
+            [],
+            SlotDifficultyProfile::empty(),
+            SchedulingConstraints::none(),
+            CycleOverrides::empty(),
+            'free',
         );
     }
 
@@ -365,9 +457,97 @@ final readonly class ScheduleRules
         return $this->maxLessonsPerWeek ?? 0;
     }
 
+    public function maxLessonsPerDayFor(Weekday $weekday): int
+    {
+        return $this->weekdayLimits[$weekday->value]['max_lessons']
+            ?? $this->maxLessonsPerDay
+            ?? 0;
+    }
+
+    public function minLessonsPerDay(): int
+    {
+        return $this->minLessonsPerDay;
+    }
+
+    public function minLessonsPerDayFor(Weekday $weekday): int
+    {
+        return $this->weekdayLimits[$weekday->value]['min_lessons']
+            ?? $this->minLessonsPerDay;
+    }
+
+    public function maxWeightPerDay(): float
+    {
+        return $this->maxWeightPerDay;
+    }
+
+    public function maxWeightPerDayFor(Weekday $weekday): float
+    {
+        return $this->weekdayLimits[$weekday->value]['max_weight']
+            ?? $this->maxWeightPerDay;
+    }
+
+    public function maxWeightPerWeek(): float
+    {
+        return $this->maxWeightPerWeek;
+    }
+
+    public function difficultyProfile(): SlotDifficultyProfile
+    {
+        return $this->difficultyProfile;
+    }
+
+    public function constraints(): SchedulingConstraints
+    {
+        return $this->constraints;
+    }
+
+    public function fillMode(): string
+    {
+        return $this->fillMode;
+    }
+
     public function periodical(): PeriodicalRules
     {
         return $this->periodical;
+    }
+
+    /**
+     * Ручные правки n-недельного штампа (learn_domains.rules.cycleOverrides).
+     */
+    public function cycleOverrides(): CycleOverrides
+    {
+        return $this->cycleOverrides;
+    }
+
+    /**
+     * Копия правил с заменённым набором ручных правок штампа.
+     */
+    public function withCycleOverrides(CycleOverrides $cycleOverrides): self
+    {
+        if ($cycleOverrides === $this->cycleOverrides) {
+            return $this;
+        }
+
+        return new self(
+            $this->availability,
+            $this->maxMinutesPerDay,
+            $this->maxLessonsPerDay,
+            $this->maxLessonsPerWeek,
+            $this->subjects,
+            $this->periodical,
+            $this->availabilityMode,
+            $this->lessonSchedule,
+            $this->periodicalExplicit,
+            $this->holidays,
+            $this->minLessonsPerDay,
+            $this->maxWeightPerDay,
+            $this->maxWeightPerWeek,
+            $this->weekdayLimits,
+            $this->difficultyProfile,
+            $this->constraints,
+            $cycleOverrides,
+            $this->fillMode,
+        );
     }
 
     public function availabilityMode(): ?AvailabilityMode
@@ -386,6 +566,11 @@ final readonly class ScheduleRules
         foreach ($schedule->weeks as $week) {
             foreach ($week->lessons as $lesson) {
                 $max = max($max, $lesson->breakAfter);
+            }
+            foreach ($week->days as $day) {
+                foreach ($day->lessons as $lesson) {
+                    $max = max($max, $lesson->breakAfter);
+                }
             }
         }
 
@@ -494,6 +679,14 @@ final readonly class ScheduleRules
             $this->lessonSchedule,
             $this->periodicalExplicit,
             $this->holidays,
+            $this->minLessonsPerDay,
+            $this->maxWeightPerDay,
+            $this->maxWeightPerWeek,
+            $this->weekdayLimits,
+            $this->difficultyProfile,
+            $this->constraints,
+            $this->cycleOverrides,
+            $this->fillMode,
         );
     }
 
@@ -541,8 +734,44 @@ final readonly class ScheduleRules
         if ($this->maxLessonsPerWeek !== null) {
             $limits['max_lessons_per_week'] = $this->maxLessonsPerWeek;
         }
+        if ($this->minLessonsPerDay > 0) {
+            $limits['min_lessons_per_day'] = $this->minLessonsPerDay;
+        }
+        if ($this->maxWeightPerDay > 0.0) {
+            $limits['max_weight_per_day'] = $this->maxWeightPerDay;
+        }
+        if ($this->maxWeightPerWeek > 0.0) {
+            $limits['max_weight_per_week'] = $this->maxWeightPerWeek;
+        }
+        if ($this->weekdayLimits !== []) {
+            $byWeekday = [];
+            foreach ($this->weekdayLimits as $weekday => $entry) {
+                $values = [];
+                if (array_key_exists('max_lessons', $entry)) {
+                    $values['max_lessons'] = $entry['max_lessons'];
+                }
+                if (array_key_exists('min_lessons', $entry)) {
+                    $values['min_lessons'] = $entry['min_lessons'];
+                }
+                if (array_key_exists('max_weight', $entry)) {
+                    $values['max_weight'] = $entry['max_weight'];
+                }
+                $byWeekday[$weekday] = $values;
+            }
+            $limits['by_weekday'] = $byWeekday;
+        }
         if ($limits !== []) {
             $result['limits'] = $limits;
+        }
+
+        if (!$this->difficultyProfile->isEmpty()) {
+            $result['slot_difficulty'] = $this->difficultyProfile->toArray();
+        }
+        if (!$this->constraints->isEmpty()) {
+            $result['constraints'] = $this->constraints->toArray();
+        }
+        if ($this->fillMode !== 'free') {
+            $result['fill_mode'] = $this->fillMode;
         }
 
         if ($this->subjects !== []) {
@@ -550,6 +779,79 @@ final readonly class ScheduleRules
                 static fn (SubjectConstraint $subject): array => $subject->toArray(),
                 $this->subjects,
             );
+        }
+
+        if (!$this->cycleOverrides->isEmpty()) {
+            $result['cycleOverrides'] = $this->cycleOverrides->toArray();
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param mixed $value
+     */
+    private static function nonNegativeNumber(mixed $value, string $field): float
+    {
+        if ((!is_int($value) && !is_float($value)) || is_bool($value)) {
+            throw new InvalidScheduleConstraint("{$field} must be a number");
+        }
+
+        $number = (float) $value;
+        if (!is_finite($number) || $number < 0.0) {
+            throw new InvalidScheduleConstraint("{$field} must be a non-negative number");
+        }
+
+        return $number;
+    }
+
+    /**
+     * @param mixed $data
+     * @return array<string, array{max_lessons?: int, min_lessons?: int, max_weight?: float}>
+     */
+    private static function parseWeekdayLimits(mixed $data): array
+    {
+        if (!is_array($data)) {
+            throw new InvalidScheduleConstraint('limits.by_weekday must be an object');
+        }
+
+        $result = [];
+        foreach ($data as $weekdayCode => $entry) {
+            $weekday = is_string($weekdayCode) ? Weekday::tryFrom($weekdayCode) : null;
+            if ($weekday === null) {
+                throw new InvalidScheduleConstraint("Unknown limits.by_weekday day: {$weekdayCode}");
+            }
+            if (!is_array($entry)) {
+                throw new InvalidScheduleConstraint("limits.by_weekday.{$weekdayCode} must be an object");
+            }
+
+            TimeWindow::assertKnownKeys($entry, ['max_lessons', 'min_lessons', 'max_weight']);
+
+            $normalized = [];
+            if (array_key_exists('max_lessons', $entry)) {
+                if (!is_int($entry['max_lessons']) || $entry['max_lessons'] < 0) {
+                    throw new InvalidScheduleConstraint(
+                        "limits.by_weekday.{$weekdayCode}.max_lessons must be a non-negative integer"
+                    );
+                }
+                $normalized['max_lessons'] = $entry['max_lessons'];
+            }
+            if (array_key_exists('min_lessons', $entry)) {
+                if (!is_int($entry['min_lessons']) || $entry['min_lessons'] < 0) {
+                    throw new InvalidScheduleConstraint(
+                        "limits.by_weekday.{$weekdayCode}.min_lessons must be a non-negative integer"
+                    );
+                }
+                $normalized['min_lessons'] = $entry['min_lessons'];
+            }
+            if (array_key_exists('max_weight', $entry)) {
+                $normalized['max_weight'] = self::nonNegativeNumber(
+                    $entry['max_weight'],
+                    "limits.by_weekday.{$weekdayCode}.max_weight",
+                );
+            }
+
+            $result[$weekday->value] = $normalized;
         }
 
         return $result;

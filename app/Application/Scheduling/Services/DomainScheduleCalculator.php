@@ -6,6 +6,7 @@ namespace App\Application\Scheduling\Services;
 
 use App\Application\Scheduling\DTOs\ScheduleTraceCollection;
 use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
+use App\Application\Scheduling\Ports\LessonWeightPortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Domain\LearningDomains\Entities\LearnDomain;
 use App\Domain\LearningDomains\ValueObjects\LearnDomainId;
@@ -13,9 +14,16 @@ use App\Domain\Scheduling\Entities\PlaneSchedule;
 use App\Domain\Scheduling\Exceptions\InvalidPlan;
 use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
 use App\Domain\Scheduling\Services\CoursePlanner;
+use App\Domain\Scheduling\Services\CycleStampGrid;
+use App\Domain\Scheduling\Services\CycleStampPatcher;
 use App\Domain\Scheduling\Services\ManualScheduleIntervals;
 use App\Domain\Scheduling\Trace\ScheduleTrace;
+use App\Domain\Scheduling\ValueObjects\CycleOverrides;
+use App\Domain\Scheduling\ValueObjects\CycleSlot;
+use App\Domain\Scheduling\ValueObjects\CycleStampOperation;
+use App\Domain\Scheduling\ValueObjects\LessonWeight;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
+use App\Domain\Scheduling\ValueObjects\OccupiedSlot;
 use App\Domain\Scheduling\ValueObjects\PeriodicityPeriod;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
@@ -43,6 +51,7 @@ final readonly class DomainScheduleCalculator
         private PlaneScheduleRepositoryInterface $plans,
         private CourseCatalogPortInterface $catalog,
         private CoursePlanner $coursePlanner,
+        private LessonWeightPortInterface $lessonWeights,
         private int $horizonDays = 730,
     ) {}
 
@@ -149,7 +158,7 @@ final readonly class DomainScheduleCalculator
      * @param ScheduleTraceCollection|null $traces если задан, по каждому плану
      *        собирается подробная трасса только для объяснения слота
      * @param (callable(PlaneSchedule): bool)|null $filter
-     * @param list<TimeInterval> $extraOccupied
+     * @param list<OccupiedSlot> $extraOccupied
      * @return array<int, PlannedSchedule> id плана => рассчитанные вхождения
      */
     public function planAll(
@@ -308,6 +317,7 @@ final readonly class DomainScheduleCalculator
             $domain,
             $rule,
             array_merge($rhythmic, $regular),
+            applyCycleOverrides: true,
         );
 
         $ordered = [];
@@ -372,7 +382,13 @@ final readonly class DomainScheduleCalculator
             ? array_merge($rhythmic, [$candidate], $regular)
             : array_merge($rhythmic, $regular, [$candidate]);
 
-        $planned = $this->planPeriodic($domain, $rule, $ordered, 'candidate');
+        $planned = $this->planPeriodic(
+            $domain,
+            $rule,
+            $ordered,
+            stopAtKey: 'candidate',
+            applyCycleOverrides: true,
+        );
 
         return $planned['candidate']
             ?? throw new LogicException('Periodic candidate schedule was not calculated');
@@ -388,8 +404,14 @@ final readonly class DomainScheduleCalculator
      *     object: PlanObject,
      *     dateFrom: DateTimeImmutable,
      *     rules: PlanRules,
-     *     lessonIds?: list<int>
+     *     lessonIds?: list<int>,
+     *     lessonWeights?: list<float|null>
      * }> $descriptors
+     * @param bool $applyCycleOverrides применять ли ручные правки штампа
+     *        (cycleOverrides) реального домена к реальным планам.
+     * @param array<string, list<CycleStampOperation>> $cycleOverridesByKey
+     *        дополнительные правки по ключу дескриптора (виртуальные планы
+     *        песочницы); применяются строго и не сохраняются в домен.
      * @return array<string, PlannedSchedule>
      */
     private function planPeriodic(
@@ -397,6 +419,8 @@ final readonly class DomainScheduleCalculator
         ScheduleRules $rule,
         array $descriptors,
         ?string $stopAtKey = null,
+        bool $applyCycleOverrides = false,
+        array $cycleOverridesByKey = [],
     ): array {
         if ($descriptors === []) {
             return [];
@@ -420,6 +444,12 @@ final readonly class DomainScheduleCalculator
         }
         $referenceStart = $this->periodStart($earliest, $period);
 
+        $grid = ($applyCycleOverrides || $cycleOverridesByKey !== [])
+            && $period === PeriodicityPeriod::Week
+            ? CycleStampGrid::fromRules($rule)
+            : null;
+        $patcher = new CycleStampPatcher();
+
         /** @var array<string, PlannedSchedule> $result */
         $result = [];
 
@@ -430,107 +460,77 @@ final readonly class DomainScheduleCalculator
                 );
             }
 
-            $object = $descriptor['object'];
-            $hasExplicitLessonIds = isset($descriptor['lessonIds']);
-
-            if (!$hasExplicitLessonIds && !$object->isCourse()) {
-                throw InvalidPlan::unsupportedObject($object->object);
-            }
-
-            $lessonIds = $descriptor['lessonIds']
-                ?? $this->catalog->publishedLessonIds($object->objectId);
-            if ($lessonIds === null) {
-                throw InvalidPlan::courseNotPlannable($object->objectId);
-            }
-            if ($lessonIds === []) {
-                throw InvalidPlan::emptyCourse($object->objectId);
-            }
-
-            $planDate = LocalDate::fromDateTime($descriptor['dateFrom'], $tz);
-            $cycleIndex = $this->cycleIndex(
-                $planDate,
-                $referenceStart,
+            $pattern = $this->buildPeriodicPattern(
+                $domain,
+                $rule,
+                $descriptor,
                 $period,
                 $periodLength,
-            );
-            $cycleStart = $this->addPeriodUnits(
                 $referenceStart,
-                $period,
-                $periodLength * $cycleIndex,
             );
-            $cycleEnd = $this->addPeriodUnits($cycleStart, $period, $periodLength);
-            $patternDateFrom = $cycleStart->startOfDay($tz);
-            $horizonDays = max(1, $cycleStart->daysUntil($cycleEnd));
 
-            $attempt = function (int $count) use (
-                $descriptor,
-                $rule,
-                $domain,
-                $lessonIds,
-                $horizonDays,
-                $object,
-                $patternDateFrom,
-            ): ?PlannedSchedule {
-                if ($count < 1) {
-                    return null;
-                }
+            /** @var list<array{interval: TimeInterval, manual: bool}> $cells */
+            $cells = array_map(
+                static fn (TimeInterval $slot): array => [
+                    'interval' => $slot,
+                    'manual' => false,
+                ],
+                $pattern['slots'],
+            );
 
-                try {
-                    return $this->coursePlanner->plan(
-                        lessonIds: array_slice($lessonIds, 0, $count),
-                        dateFrom: $patternDateFrom,
-                        durationHours: $count,
-                        planRules: $descriptor['rules'],
-                        rules: $rule,
-                        object: $object,
-                        timezone: $domain->timezone(),
-                        occupied: [],
-                        horizonDays: $horizonDays,
-                        manualStarts: [],
-                    );
-                } catch (InvalidPlan) {
-                    return null;
-                }
-            };
+            $cycleEdited = false;
+            $key = $descriptor['key'];
+            $planOverrides = [];
+            $strictOverrides = false;
 
-            $low = 0;
-            $high = count($lessonIds);
-            while ($low < $high) {
-                $mid = intdiv($low + $high + 1, 2);
-                if ($attempt($mid) !== null) {
-                    $low = $mid;
+            if ($applyCycleOverrides && ctype_digit($key)) {
+                $planOverrides = $rule->cycleOverrides()->forPlan((int) $key);
+            }
+
+            if (isset($cycleOverridesByKey[$key])) {
+                $planOverrides = array_merge($planOverrides, $cycleOverridesByKey[$key]);
+                $strictOverrides = true;
+            }
+
+            if ($planOverrides !== []) {
+                if ($grid === null) {
+                    if ($strictOverrides) {
+                        throw new InvalidScheduleConstraint(
+                            'Virtual cycle overrides require a lesson_schedule grid'
+                        );
+                    }
                 } else {
-                    $high = $mid - 1;
+                    $cells = $patcher->apply(
+                        $cells,
+                        $planOverrides,
+                        $grid,
+                        $pattern['cycleStart'],
+                        $timezone,
+                        $descriptor['dateFrom'],
+                        count($pattern['lessonIds']),
+                        strict: $strictOverrides,
+                    );
+                    $cycleEdited = true;
                 }
             }
 
-            if ($low === 0) {
-                throw InvalidPlan::planningHorizonExceeded($horizonDays);
+            if ($cells === []) {
+                throw new InvalidScheduleConstraint(
+                    'Cycle overrides removed all slots of a plane schedule'
+                );
             }
 
-            $best = $attempt($low)
-                ?? throw new LogicException('Periodic pattern attempt was not calculated');
-
-            /** @var list<TimeInterval> $slots */
-            $slots = array_map(
-                static fn (PlannedLesson $occurrence): TimeInterval => $occurrence->interval,
-                $best->occurrences(),
-            );
-            usort(
-                $slots,
-                static fn (TimeInterval $a, TimeInterval $b): int
-                    => $a->start->getTimestamp() <=> $b->start->getTimestamp(),
-            );
-
+            $lessonIds = $pattern['lessonIds'];
+            $lessonWeightValues = $pattern['lessonWeights'];
             $totalLessons = count($lessonIds);
             $occurrences = [];
             $lessonIndex = 0;
             $cycleOffset = 0;
 
             while ($lessonIndex < $totalLessons) {
-                foreach ($slots as $slot) {
+                foreach ($cells as $cell) {
                     $interval = $this->shiftIntervalByCycles(
-                        $slot,
+                        $cell['interval'],
                         $cycleOffset,
                         $period,
                         $periodLength,
@@ -541,7 +541,12 @@ final readonly class DomainScheduleCalculator
                         continue;
                     }
 
-                    $occurrences[] = new PlannedLesson($lessonIds[$lessonIndex], $interval);
+                    $occurrences[] = new PlannedLesson(
+                        $lessonIds[$lessonIndex],
+                        $interval,
+                        $lessonWeightValues[$lessonIndex] ?? LessonWeight::DEFAULT,
+                        $cell['manual'],
+                    );
                     $lessonIndex++;
 
                     if ($lessonIndex >= $totalLessons) {
@@ -561,10 +566,15 @@ final readonly class DomainScheduleCalculator
                 }
             }
 
+            $comments = $pattern['comments'];
+            if ($cycleEdited) {
+                $comments[] = 'Штамп цикла отредактирован вручную (cycleOverrides).';
+            }
+
             $result[$descriptor['key']] = new PlannedSchedule(
                 occurrences: $occurrences,
                 dateTo: $dateTo,
-                comments: $best->comments(),
+                comments: $comments,
             );
 
             if ($stopAtKey !== null && $descriptor['key'] === $stopAtKey) {
@@ -573,6 +583,149 @@ final readonly class DomainScheduleCalculator
         }
 
         return $result;
+    }
+
+    /**
+     * Построить эталонный шаблон одного цикла для плана: максимум уроков
+     * курса, которые помещаются в цикл по правилам домена и плана.
+     *
+     * @param array{
+     *     key: string,
+     *     object: PlanObject,
+     *     dateFrom: DateTimeImmutable,
+     *     rules: PlanRules,
+     *     lessonIds?: list<int>,
+     *     lessonWeights?: list<float|null>
+     * } $descriptor
+     * @return array{
+     *     cycleStart: LocalDate,
+     *     cycleEnd: LocalDate,
+     *     patternDateFrom: LocalDate,
+     *     horizonDays: int,
+     *     lessonIds: list<int>,
+     *     lessonWeights: list<float>,
+     *     slots: list<TimeInterval>,
+     *     comments: list<string>
+     * }
+     */
+    private function buildPeriodicPattern(
+        LearnDomain $domain,
+        ScheduleRules $rule,
+        array $descriptor,
+        PeriodicityPeriod $period,
+        int $periodLength,
+        LocalDate $referenceStart,
+    ): array {
+        $tz = $domain->timezone()->toDateTimeZone();
+        $object = $descriptor['object'];
+        $hasExplicitLessonIds = isset($descriptor['lessonIds']);
+
+        if (!$hasExplicitLessonIds && !$object->isCourse()) {
+            throw InvalidPlan::unsupportedObject($object->object);
+        }
+
+        $lessonIds = $descriptor['lessonIds']
+            ?? $this->catalog->publishedLessonIds($object->objectId);
+        if ($lessonIds === null) {
+            throw InvalidPlan::courseNotPlannable($object->objectId);
+        }
+        if ($lessonIds === []) {
+            throw InvalidPlan::emptyCourse($object->objectId);
+        }
+
+        $lessonWeightValues = $this->resolveWeights(
+            $lessonIds,
+            $descriptor['lessonWeights'] ?? null,
+        );
+
+        $planDate = LocalDate::fromDateTime($descriptor['dateFrom'], $tz);
+        $cycleIndex = $this->cycleIndex(
+            $planDate,
+            $referenceStart,
+            $period,
+            $periodLength,
+        );
+        $cycleStart = $this->addPeriodUnits(
+            $referenceStart,
+            $period,
+            $periodLength * $cycleIndex,
+        );
+        $cycleEnd = $this->addPeriodUnits($cycleStart, $period, $periodLength);
+        $patternDateFrom = $cycleStart->startOfDay($tz);
+        $horizonDays = max(1, $cycleStart->daysUntil($cycleEnd));
+
+        $attempt = function (int $count) use (
+            $descriptor,
+            $rule,
+            $domain,
+            $lessonIds,
+            $lessonWeightValues,
+            $horizonDays,
+            $object,
+            $patternDateFrom,
+        ): ?PlannedSchedule {
+            if ($count < 1) {
+                return null;
+            }
+
+            try {
+                return $this->coursePlanner->plan(
+                    lessonIds: array_slice($lessonIds, 0, $count),
+                    dateFrom: $patternDateFrom,
+                    durationHours: $count,
+                    planRules: $descriptor['rules'],
+                    rules: $rule,
+                    object: $object,
+                    timezone: $domain->timezone(),
+                    occupied: [],
+                    horizonDays: $horizonDays,
+                    manualStarts: [],
+                    lessonWeights: array_slice($lessonWeightValues, 0, $count),
+                );
+            } catch (InvalidPlan) {
+                return null;
+            }
+        };
+
+        $low = 0;
+        $high = count($lessonIds);
+        while ($low < $high) {
+            $mid = intdiv($low + $high + 1, 2);
+            if ($attempt($mid) !== null) {
+                $low = $mid;
+            } else {
+                $high = $mid - 1;
+            }
+        }
+
+        if ($low === 0) {
+            throw InvalidPlan::planningHorizonExceeded($horizonDays);
+        }
+
+        $best = $attempt($low)
+            ?? throw new LogicException('Periodic pattern attempt was not calculated');
+
+        /** @var list<TimeInterval> $slots */
+        $slots = array_map(
+            static fn (PlannedLesson $occurrence): TimeInterval => $occurrence->interval,
+            $best->occurrences(),
+        );
+        usort(
+            $slots,
+            static fn (TimeInterval $a, TimeInterval $b): int
+                => $a->start->getTimestamp() <=> $b->start->getTimestamp(),
+        );
+
+        return [
+            'cycleStart' => $cycleStart,
+            'cycleEnd' => $cycleEnd,
+            'patternDateFrom' => $patternDateFrom,
+            'horizonDays' => $horizonDays,
+            'lessonIds' => $lessonIds,
+            'lessonWeights' => $lessonWeightValues,
+            'slots' => $slots,
+            'comments' => $best->comments(),
+        ];
     }
 
     private function periodStart(LocalDate $date, PeriodicityPeriod $period): LocalDate
@@ -735,23 +888,147 @@ final readonly class DomainScheduleCalculator
      *     object: PlanObject,
      *     dateFrom: DateTimeImmutable,
      *     rules: PlanRules,
-     *     lessonIds?: list<int>
+     *     lessonIds?: list<int>,
+     *     lessonWeights?: list<float|null>
      * }> $descriptors
      * @return array<string, PlannedSchedule>
      */
     public function planPeriodicDescriptors(
         LearnDomain $domain,
         array $descriptors,
+        array $cycleOverridesByKey = [],
     ): array {
         return $this->planPeriodic(
             $domain,
             $domain->rules(),
             $descriptors,
+            cycleOverridesByKey: $cycleOverridesByKey,
         );
     }
 
     /**
-     * @param list<TimeInterval> $occupied
+     * Текущий набор слотов штампа плана после применения переданных правок.
+     *
+     * Нужен API ручных перестановок: он проверяет, что операция адресуется
+     * существующему уроку/слоту, и что итоговый штамп остаётся валидным.
+     * Правила и план не сохраняются; расчёт идёт по тем же шаблонам, что и
+     * при отрисовке расписания.
+     *
+     * @return list<CycleSlot>
+     */
+    public function previewCycleStamp(
+        LearnDomain $domain,
+        PlaneSchedule $plan,
+        CycleOverrides $overrides,
+    ): array {
+        $rule = $domain->rules();
+        $periodical = $rule->periodical();
+
+        if (!$periodical->enabled || $periodical->period !== PeriodicityPeriod::Week) {
+            throw new InvalidScheduleConstraint(
+                'Cycle overrides require an enabled periodical domain with a week-based cycle'
+            );
+        }
+
+        $grid = CycleStampGrid::fromRules($rule);
+        if ($grid === null) {
+            throw new InvalidScheduleConstraint(
+                'Cycle overrides require a lesson_schedule grid'
+            );
+        }
+
+        $planId = $plan->id()
+            ?? throw new LogicException('Saved plane schedule must have an id');
+        $domainId = $this->domainId($domain);
+        $period = $periodical->period;
+        $periodLength = $periodical->periodLength;
+        $timezone = $domain->timezone();
+        $tz = $timezone->toDateTimeZone();
+
+        $earliest = null;
+        foreach ($this->plans->listActiveByDomain($domainId) as $existing) {
+            $date = LocalDate::fromDateTime($existing->dateFrom(), $tz);
+            if ($earliest === null || $date->isBefore($earliest)) {
+                $earliest = $date;
+            }
+        }
+        $planDate = LocalDate::fromDateTime($plan->dateFrom(), $tz);
+        if ($earliest === null || $planDate->isBefore($earliest)) {
+            $earliest = $planDate;
+        }
+
+        $referenceStart = $this->periodStart($earliest, $period);
+
+        $pattern = $this->buildPeriodicPattern(
+            $domain,
+            $rule,
+            [
+                'key' => (string) $planId->value,
+                'object' => $plan->object(),
+                'dateFrom' => $plan->dateFrom(),
+                'rules' => $plan->rules(),
+            ],
+            $period,
+            $periodLength,
+            $referenceStart,
+        );
+
+        /** @var list<array{interval: TimeInterval, manual: bool}> $cells */
+        $cells = array_map(
+            static fn (TimeInterval $slot): array => [
+                'interval' => $slot,
+                'manual' => false,
+            ],
+            $pattern['slots'],
+        );
+
+        $cells = (new CycleStampPatcher())->apply(
+            $cells,
+            $overrides->forPlan($planId->value),
+            $grid,
+            $pattern['cycleStart'],
+            $timezone,
+            $plan->dateFrom(),
+            count($pattern['lessonIds']),
+            strict: true,
+        );
+
+        if ($cells === []) {
+            throw new InvalidScheduleConstraint(
+                'Cycle overrides removed all slots of a plane schedule'
+            );
+        }
+
+        $slots = [];
+        $dateFromTimestamp = $plan->dateFrom()->getTimestamp();
+        foreach ($cells as $cell) {
+            // Возвращаем слоты в порядке номеров уроков первого цикла:
+            // ячейки до date_from в первом цикле не получают урок и в
+            // видимый штамп не входят.
+            if ($cell['interval']->start->getTimestamp() < $dateFromTimestamp) {
+                continue;
+            }
+
+            $slot = $grid->slotForInterval(
+                $cell['interval'],
+                $pattern['cycleStart'],
+                $timezone,
+            );
+
+            if ($slot === null) {
+                throw new InvalidScheduleConstraint(
+                    'Cycle override produced a slot outside the domain grid'
+                );
+            }
+
+            $slots[] = $slot;
+        }
+
+        return $slots;
+    }
+
+    /**
+     * @param list<OccupiedSlot> $occupied
      * @param array<int, DateTimeImmutable> $manualStarts
      */
     private function scheduleExisting(
@@ -776,7 +1053,7 @@ final readonly class DomainScheduleCalculator
     }
 
     /**
-     * @param list<TimeInterval> $occupied
+     * @param list<OccupiedSlot> $occupied
      * @param array<int, DateTimeImmutable> $manualStarts
      */
     private function schedule(
@@ -811,7 +1088,33 @@ final readonly class DomainScheduleCalculator
             horizonDays: $this->horizonDays,
             manualStarts: $manualStarts,
             trace: $trace,
+            lessonWeights: $this->resolveWeights($lessonIds),
         );
+    }
+
+    /**
+     * @param list<int> $lessonIds
+     * @param list<float|null>|null $provided
+     * @return list<float>
+     */
+    private function resolveWeights(array $lessonIds, ?array $provided = null): array
+    {
+        if ($provided !== null) {
+            $result = [];
+            foreach (array_values($lessonIds) as $index => $_) {
+                $result[] = LessonWeight::resolve($provided[$index] ?? null);
+            }
+
+            return $result;
+        }
+
+        $raw = $this->lessonWeights->weightsFor($lessonIds);
+        $result = [];
+        foreach ($lessonIds as $lessonId) {
+            $result[] = LessonWeight::resolve($raw[$lessonId] ?? null);
+        }
+
+        return $result;
     }
 
     /**
@@ -820,7 +1123,7 @@ final readonly class DomainScheduleCalculator
      * @param array<string, array{object: PlanObject, rules: PlanRules}> $sources
      * @param list<TimeInterval> $extraManualIntervals
      * @return array{
-     *     intervals: list<TimeInterval>,
+     *     intervals: list<OccupiedSlot>,
      *     bySource: array<string, array<int, DateTimeImmutable>>
      * }
      */
@@ -829,7 +1132,13 @@ final readonly class DomainScheduleCalculator
         array $extraManualIntervals = [],
     ): array {
         $bySource = [];
-        $intervals = $extraManualIntervals;
+        $intervals = [];
+        $occupiedSlots = [];
+
+        foreach ($extraManualIntervals as $interval) {
+            $intervals[] = $interval;
+            $occupiedSlots[] = new OccupiedSlot($interval, LessonWeight::DEFAULT);
+        }
 
         foreach ($sources as $key => $source) {
             $manualStarts = $source['rules']
@@ -837,16 +1146,32 @@ final readonly class DomainScheduleCalculator
                 ->entriesForCourse((string) $source['object']->objectId);
 
             $bySource[$key] = $manualStarts;
+            if ($manualStarts === []) {
+                continue;
+            }
 
-            foreach ($manualStarts as $start) {
-                $intervals[] = ManualScheduleIntervals::forStart($start);
+            $weights = [];
+            if ($source['object']->isCourse()) {
+                $lessonIds = $this->catalog->publishedLessonIds($source['object']->objectId);
+                if ($lessonIds !== null && $lessonIds !== []) {
+                    $weights = $this->resolveWeights($lessonIds);
+                }
+            }
+
+            foreach ($manualStarts as $lessonNumber => $start) {
+                $interval = ManualScheduleIntervals::forStart($start);
+                $intervals[] = $interval;
+                $occupiedSlots[] = new OccupiedSlot(
+                    $interval,
+                    $weights[$lessonNumber - 1] ?? LessonWeight::DEFAULT,
+                );
             }
         }
 
         ManualScheduleIntervals::assertNoOverlaps($intervals);
 
         return [
-            'intervals' => $intervals,
+            'intervals' => $occupiedSlots,
             'bySource' => $bySource,
         ];
     }
@@ -858,9 +1183,9 @@ final readonly class DomainScheduleCalculator
     }
 
     /**
-     * @param list<TimeInterval> $occupied
+     * @param list<OccupiedSlot> $occupied
      * @param array<int, DateTimeImmutable> $manualStarts
-     * @return list<TimeInterval>
+     * @return list<OccupiedSlot>
      */
     private function appendOccupied(
         array $occupied,
@@ -879,7 +1204,7 @@ final readonly class DomainScheduleCalculator
                 continue;
             }
 
-            $occupied[] = $occurrence->interval;
+            $occupied[] = new OccupiedSlot($occurrence->interval, $occurrence->weight);
         }
 
         return $occupied;

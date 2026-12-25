@@ -47,6 +47,7 @@ use Tests\Support\Fakes\FakeDomainAccessPort;
 use Tests\Support\Fakes\FakeLearnProgressPort;
 use Tests\Support\Fakes\FakeLearnSchedulePort;
 use Tests\Support\Fakes\FakeLessonRepository;
+use Tests\Support\Fakes\FakeLessonWeightPort;
 use Tests\Support\Fakes\FakeScheduleNotificationPort;
 use Tests\Support\Fakes\FakeTransactionManager;
 use Tests\Support\Fakes\InMemoryLearnDomainRepository;
@@ -75,6 +76,8 @@ final class SchedulingScene
     public FakeLearnProgressPort $learnProgress;
 
     public FakeLessonRepository $lessons;
+
+    public FakeLessonWeightPort $lessonWeights;
 
     public FakeScheduleNotificationPort $notifications;
 
@@ -117,6 +120,7 @@ final class SchedulingScene
         $this->learns = new FakeLearnSchedulePort();
         $this->learnProgress = new FakeLearnProgressPort();
         $this->lessons = new FakeLessonRepository();
+        $this->lessonWeights = new FakeLessonWeightPort();
         $this->notifications = new FakeScheduleNotificationPort();
         $this->clock = new FrozenClock(new DateTimeImmutable('2026-12-17 10:00:00 UTC'));
 
@@ -127,6 +131,7 @@ final class SchedulingScene
             $this->plans,
             $this->catalog,
             $this->coursePlanner,
+            $this->lessonWeights,
         );
 
         $this->rescheduler = new DomainRescheduler(
@@ -400,6 +405,9 @@ final class SchedulingScene
             $this->coursePlanner,
             $this->schedulePlanner,
             $horizonDays,
+            366,
+            null,
+            $this->lessonWeights,
         );
     }
 

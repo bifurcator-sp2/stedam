@@ -99,22 +99,36 @@ final readonly class LessonSchedule
      */
     public function slotsFor(Weekday $weekday, int $weekIndex): array
     {
-        $allowed = $this->weekdays ?? [
+        $allowed = [];
+        foreach ($this->weekdays ?? [
             Weekday::Monday,
             Weekday::Tuesday,
             Weekday::Wednesday,
             Weekday::Thursday,
             Weekday::Friday,
-        ];
+        ] as $day) {
+            $allowed[$day->value] = $day;
+        }
 
-        if (!in_array($weekday, $allowed, true)) {
+        // Индивидуальная сетка дня сама делает день учебным, даже если его
+        // нет в общем списке weekdays.
+        foreach ($this->weeks as $week) {
+            foreach ($week->overriddenWeekdays() as $code) {
+                $day = Weekday::tryFrom($code);
+                if ($day !== null) {
+                    $allowed[$day->value] = $day;
+                }
+            }
+        }
+
+        if (!isset($allowed[$weekday->value])) {
             return [];
         }
 
         $count = count($this->weeks);
         $index = (($weekIndex % $count) + $count) % $count;
 
-        return $this->weeks[$index]->slots();
+        return $this->weeks[$index]->slotsFor($weekday);
     }
 
     /**

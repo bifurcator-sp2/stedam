@@ -22,6 +22,7 @@ use App\Domain\LearningDomains\ValueObjects\DomainTitle;
 use App\Domain\LearningDomains\ValueObjects\LearnDomainId;
 use App\Domain\LearningDomains\ValueObjects\Timezone;
 use App\Domain\LearningDomains\ValueObjects\UserId;
+use App\Application\Scheduling\Support\ScheduleRulesInfo;
 use App\Domain\Scheduling\ValueObjects\ScheduleRules;
 use App\Http\Controllers\Api\Concerns\RespondsWithPagination;
 use App\Http\Resources\Scheduling\LearnDomainResource;
@@ -224,6 +225,7 @@ final class LearnDomainsController
 
         return response()->json([
             'rules' => $domain->rules()->toArray(),
+            'info' => ScheduleRulesInfo::toArray(),
         ]);
     }
 
@@ -255,6 +257,7 @@ final class LearnDomainsController
 
         return response()->json([
             'rules' => $domain->rules()->toArray(),
+            'info' => ScheduleRulesInfo::toArray(),
             'changed_plan_ids' => $changedPlanIds,
         ]);
     }

@@ -15,9 +15,14 @@ final readonly class PlannedLesson
     public function __construct(
         public int $lessonId,
         public TimeInterval $interval,
+        public float $weight = LessonWeight::DEFAULT,
+        public bool $manual = false,
     ) {
         if ($lessonId <= 0) {
             throw new InvalidScheduleConstraint('Lesson id must be positive');
+        }
+        if (!is_finite($weight) || $weight < 0.0) {
+            throw new InvalidScheduleConstraint('Lesson weight must be a non-negative number');
         }
     }
 }

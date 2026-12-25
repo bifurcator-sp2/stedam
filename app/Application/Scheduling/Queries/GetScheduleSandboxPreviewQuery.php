@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Scheduling\Queries;
 
+use App\Application\Scheduling\DTOs\SandboxCycleOverrides;
 use App\Application\Scheduling\DTOs\SandboxVirtualPlan;
 use App\Application\Scheduling\DTOs\ScheduleSandboxDay;
 use App\Application\Scheduling\DTOs\ScheduleSandboxEntry;
@@ -12,6 +13,7 @@ use App\Application\Scheduling\DTOs\ScheduleSandboxPreview;
 use App\Application\Scheduling\DTOs\ScheduleSandboxSlot;
 use App\Application\Scheduling\DTOs\ScheduleTraceCollection;
 use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
+use App\Application\Scheduling\Ports\LessonWeightPortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Services\DomainScheduleCalculator;
 use App\Application\Scheduling\Support\HolidayNameResolver;
@@ -23,7 +25,10 @@ use App\Domain\Scheduling\Services\CoursePlanner;
 use App\Domain\Scheduling\Services\ManualScheduleIntervals;
 use App\Domain\Scheduling\Services\SchedulePlanner;
 use App\Domain\Scheduling\Trace\ScheduleTrace;
+use App\Domain\Scheduling\ValueObjects\LessonWeight;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
+use App\Domain\Scheduling\ValueObjects\OccupiedSlot;
+use App\Domain\Scheduling\ValueObjects\PeriodicityPeriod;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\TimeInterval;
@@ -54,12 +59,15 @@ final readonly class GetScheduleSandboxPreviewQuery
         private int $horizonDays = 730,
         private int $maxDays = 366,
         private ?HolidayNameResolver $holidayNames = null,
+        private ?LessonWeightPortInterface $lessonWeights = null,
     ) {}
 
     /**
      * @param list<SandboxVirtualPlan> $virtualPlans
      * @param ScheduleTraceCollection|null $traces если задан, по каждому
      *        реальному и виртуальному плану собирается подробная трасса
+     * @param SandboxCycleOverrides|null $virtualCycleOverrides ручные правки
+     *        штампа виртуальных планов (plan_key); живут только в запросе
      */
     public function execute(
         LearnDomain $domain,
@@ -67,16 +75,28 @@ final readonly class GetScheduleSandboxPreviewQuery
         LocalDate $dateTo,
         array $virtualPlans,
         ?ScheduleTraceCollection $traces = null,
+        ?SandboxCycleOverrides $virtualCycleOverrides = null,
     ): ScheduleSandboxPreview {
         if ($dateFrom->isAfter($dateTo)) {
             throw new InvalidScheduleConstraint('Sandbox date_from must not be after date_to');
         }
+
+        $virtualCycleOverrides ??= SandboxCycleOverrides::empty();
 
         $days = $this->viewDays($dateFrom, $dateTo);
         $timezone = $domain->timezone();
         $tz = $timezone->toDateTimeZone();
         $domainRules = $domain->rules();
         $virtualRules = $domainRules->withoutSubjects();
+
+        if (!$virtualCycleOverrides->isEmpty()
+            && (!$domainRules->periodical()->enabled
+                || $domainRules->periodical()->period !== PeriodicityPeriod::Week)
+        ) {
+            throw new InvalidScheduleConstraint(
+                'Virtual cycle overrides require an enabled periodical week-based domain'
+            );
+        }
 
         $domainId = $domain->id()
             ?? throw new LogicException('Sandbox requires a saved learn domain');
@@ -85,6 +105,8 @@ final readonly class GetScheduleSandboxPreviewQuery
         $virtualManualStarts = [];
         /** @var list<TimeInterval> $virtualManualIntervals */
         $virtualManualIntervals = [];
+        /** @var list<OccupiedSlot> $virtualManualSlots */
+        $virtualManualSlots = [];
 
         foreach ($virtualPlans as $virtualPlan) {
             $manualStarts = $virtualPlan->rules
@@ -94,14 +116,16 @@ final readonly class GetScheduleSandboxPreviewQuery
             $virtualManualStarts[$virtualPlan->key] = $manualStarts;
 
             foreach ($manualStarts as $start) {
-                $virtualManualIntervals[] = ManualScheduleIntervals::forStart($start);
+                $interval = ManualScheduleIntervals::forStart($start);
+                $virtualManualIntervals[] = $interval;
+                $virtualManualSlots[] = new OccupiedSlot($interval, LessonWeight::DEFAULT);
             }
         }
 
         $realPlans = $this->plans->listActiveByDomain($domainId);
 
-        /** @var list<TimeInterval> $allManualIntervals */
-        $allManualIntervals = $virtualManualIntervals;
+        /** @var list<OccupiedSlot> $allManualSlots */
+        $allManualSlots = $virtualManualSlots;
 
         /** @var array<int, array<int, int>> $realManualLessonByStartTime */
         $realManualLessonByStartTime = [];
@@ -111,12 +135,34 @@ final readonly class GetScheduleSandboxPreviewQuery
             $object = $plan->object();
             $manualByStartTime = [];
 
-            foreach ($plan->rules()
+            $manualEntries = $plan->rules()
                 ->manualSchedules()
-                ->entriesForCourse((string) $object->objectId) as $manualLessonNumber => $manualStart
-            ) {
+                ->entriesForCourse((string) $object->objectId);
+
+            $manualWeights = [];
+            if ($manualEntries !== []) {
+                $lessonIds = $object->isCourse()
+                    ? $this->catalog->publishedLessonIds($object->objectId)
+                    : null;
+                if ($lessonIds !== null && $lessonIds !== [] && $this->lessonWeights !== null) {
+                    $rawWeights = $this->lessonWeights->weightsFor($lessonIds);
+                    $manualWeights = $rawWeights;
+                } else {
+                    $lessonIds = [];
+                }
+            } else {
+                $lessonIds = [];
+            }
+
+            foreach ($manualEntries as $manualLessonNumber => $manualStart) {
                 $manualByStartTime[$manualStart->getTimestamp()] = $manualLessonNumber;
-                $allManualIntervals[] = ManualScheduleIntervals::forStart($manualStart);
+                $lessonId = $lessonIds[$manualLessonNumber - 1] ?? null;
+                $allManualSlots[] = new OccupiedSlot(
+                    ManualScheduleIntervals::forStart($manualStart),
+                    LessonWeight::resolve(
+                        $lessonId !== null ? ($manualWeights[$lessonId] ?? null) : null
+                    ),
+                );
             }
 
             $realManualLessonByStartTime[$planId->value] = $manualByStartTime;
@@ -136,7 +182,7 @@ final readonly class GetScheduleSandboxPreviewQuery
             }
         }
 
-        /** @var list<TimeInterval> $autoOccupied */
+        /** @var list<OccupiedSlot> $autoOccupied */
         $autoOccupied = [];
 
         /**
@@ -145,7 +191,7 @@ final readonly class GetScheduleSandboxPreviewQuery
          */
         $planVirtualGroup = function (array $group) use (
             &$autoOccupied,
-            $allManualIntervals,
+            $allManualSlots,
             $virtualManualStarts,
             $virtualRules,
             $timezone,
@@ -168,10 +214,15 @@ final readonly class GetScheduleSandboxPreviewQuery
                         rules: $virtualRules,
                         object: $planObject,
                         timezone: $timezone,
-                        occupied: array_merge($allManualIntervals, $autoOccupied),
+                        occupied: array_merge($allManualSlots, $autoOccupied),
                         horizonDays: $this->horizonDays,
                         manualStarts: $virtualManualStarts[$virtualPlan->key] ?? [],
                         trace: $trace,
+                        lessonWeights: array_fill(
+                            0,
+                            $virtualPlan->lessonsCount,
+                            LessonWeight::DEFAULT,
+                        ),
                     );
                 } catch (InvalidPlan $exception) {
                     // Ручные слоты этого плана уже зарезервированы глобально.
@@ -200,7 +251,10 @@ final readonly class GetScheduleSandboxPreviewQuery
 
                 foreach ($planned->occurrences() as $occurrence) {
                     if (!isset($manualStartTimestamps[$occurrence->interval->start->getTimestamp()])) {
-                        $autoOccupied[] = $occurrence->interval;
+                        $autoOccupied[] = new OccupiedSlot(
+                            $occurrence->interval,
+                            $occurrence->weight,
+                        );
                     }
                 }
 
@@ -221,7 +275,10 @@ final readonly class GetScheduleSandboxPreviewQuery
 
             foreach ($periodicRealSchedules as $planned) {
                 foreach ($planned->occurrences() as $occurrence) {
-                    $autoOccupied[] = $occurrence->interval;
+                    $autoOccupied[] = new OccupiedSlot(
+                        $occurrence->interval,
+                        $occurrence->weight,
+                    );
                 }
             }
 
@@ -233,6 +290,8 @@ final readonly class GetScheduleSandboxPreviewQuery
                 $virtualPlan = $entry['plan'];
                 $planObject = new PlanObject(self::VIRTUAL_OBJECT, $virtualIndex + 1);
 
+                $planOverrides = $virtualCycleOverrides->forPlan($virtualPlan->key);
+
                 try {
                     $plannedByKey = $this->calculator->planPeriodicDescriptors(
                         $domain,
@@ -242,7 +301,13 @@ final readonly class GetScheduleSandboxPreviewQuery
                             'dateFrom' => $virtualPlan->dateFrom,
                             'rules' => $virtualPlan->rules,
                             'lessonIds' => range(1, $virtualPlan->lessonsCount),
+                            'lessonWeights' => array_fill(
+                                0,
+                                $virtualPlan->lessonsCount,
+                                LessonWeight::DEFAULT,
+                            ),
                         ]],
+                        $planOverrides === [] ? [] : [$virtualPlan->key => $planOverrides],
                     );
                     $planned = $plannedByKey[$virtualPlan->key]
                         ?? throw new LogicException(
@@ -261,7 +326,10 @@ final readonly class GetScheduleSandboxPreviewQuery
                 }
 
                 foreach ($planned->occurrences() as $occurrence) {
-                    $autoOccupied[] = $occurrence->interval;
+                    $autoOccupied[] = new OccupiedSlot(
+                        $occurrence->interval,
+                        $occurrence->weight,
+                    );
                 }
 
                 $virtualResults[$virtualIndex] = [
@@ -284,7 +352,10 @@ final readonly class GetScheduleSandboxPreviewQuery
                 $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
                 foreach ($planned->occurrences() as $occurrence) {
                     if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
-                        $autoOccupied[] = $occurrence->interval;
+                        $autoOccupied[] = new OccupiedSlot(
+                        $occurrence->interval,
+                        $occurrence->weight,
+                    );
                     }
                 }
             }
@@ -307,7 +378,10 @@ final readonly class GetScheduleSandboxPreviewQuery
                 $manualByStartTime = $realManualLessonByStartTime[$planId] ?? [];
                 foreach ($planned->occurrences() as $occurrence) {
                     if (!isset($manualByStartTime[$occurrence->interval->start->getTimestamp()])) {
-                        $autoOccupied[] = $occurrence->interval;
+                        $autoOccupied[] = new OccupiedSlot(
+                        $occurrence->interval,
+                        $occurrence->weight,
+                    );
                     }
                 }
             }
@@ -316,7 +390,7 @@ final readonly class GetScheduleSandboxPreviewQuery
             $virtualResults += $planVirtualGroup($regularVirtualPlans);
         }
 
-        $occupiedForView = array_merge($allManualIntervals, $autoOccupied);
+        $occupiedForView = array_merge($allManualSlots, $autoOccupied);
 
         $lessonCycleAnchor = null;
         if ($domainRules->periodical()->enabled) {
@@ -388,8 +462,9 @@ final readonly class GetScheduleSandboxPreviewQuery
                         courseTitle: $courseTitles[$courseId],
                         lessonId: $occurrence->lessonId,
                         lessonNumber: $lessonIndex + 1,
-                        manual: ($manualStartsByTimestamp[$occurrence->interval->start->getTimestamp()] ?? null)
-                            === $lessonIndex + 1,
+                        manual: $occurrence->manual
+                            || ($manualStartsByTimestamp[$occurrence->interval->start->getTimestamp()] ?? null)
+                                === $lessonIndex + 1,
                     ),
                 );
             }
@@ -437,8 +512,9 @@ final readonly class GetScheduleSandboxPreviewQuery
                     entry: ScheduleSandboxEntry::sandbox(
                         planKey: $virtualPlan->key,
                         lessonNumber: $lessonIndex + 1,
-                        manual: ($manualStartTimestampToLesson[$occurrence->interval->start->getTimestamp()] ?? null)
-                            === $lessonIndex + 1,
+                        manual: $occurrence->manual
+                            || ($manualStartTimestampToLesson[$occurrence->interval->start->getTimestamp()] ?? null)
+                                === $lessonIndex + 1,
                     ),
                 );
             }

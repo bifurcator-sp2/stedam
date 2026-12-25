@@ -11,6 +11,7 @@ use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Services\DomainRescheduler;
 use App\Application\Scheduling\Services\ScheduleConflictMonitor;
 use App\Application\Scheduling\Services\ScheduleNotifier;
+use App\Application\Scheduling\Support\ScheduleRulesValidator;
 use App\Application\Shared\Clock;
 use App\Application\Shared\TransactionManagerInterface;
 use App\Domain\LearningDomains\Entities\LearnDomain;
@@ -18,7 +19,6 @@ use App\Domain\LearningDomains\Exceptions\DomainTypeUnavailable;
 use App\Domain\LearningDomains\Exceptions\LearnDomainNotFound;
 use App\Domain\LearningDomains\ValueObjects\LearnDomainId;
 use App\Domain\LearningDomains\ValueObjects\UserId;
-use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
 use App\Domain\Scheduling\Exceptions\ScheduleAccessDenied;
 use App\Domain\Scheduling\ValueObjects\PlaneScheduleId;
 use App\Domain\Scheduling\ValueObjects\ScheduleRules;
@@ -34,8 +34,6 @@ use App\Domain\Scheduling\ValueObjects\ScheduleRules;
  */
 final readonly class UpdateScheduleRuleAction
 {
-    private const MAX_MINUTES_PER_DAY = 720;
-
     public function __construct(
         private LearnDomainRepositoryInterface $domains,
         private PlaneScheduleRepositoryInterface $plans,
@@ -55,7 +53,7 @@ final readonly class UpdateScheduleRuleAction
         LearnDomainId $domainId,
         ScheduleRules $rules,
     ): array {
-        $this->assertAllowedLimit($rules);
+        ScheduleRulesValidator::assertAllowed($rules);
 
         /** @var array{domain: LearnDomain, changed: list<int>} $result */
         $result = $this->transaction->transactional(function () use (
@@ -96,17 +94,6 @@ final readonly class UpdateScheduleRuleAction
         $this->notifyChanged($result['domain'], $result['changed']);
 
         return $result['changed'];
-    }
-
-    private function assertAllowedLimit(ScheduleRules $rules): void
-    {
-        $max = $rules->maxMinutesPerDay();
-
-        if ($max !== null && $max > self::MAX_MINUTES_PER_DAY) {
-            throw new InvalidScheduleConstraint(
-                'max_minutes_per_day must not exceed 720 minutes',
-            );
-        }
     }
 
     private function assertCanManage(UserId $actorId, LearnDomain $domain): void
