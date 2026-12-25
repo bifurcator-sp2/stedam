@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Models\Lesson;
+use App\Models\Taxonomy;
 use App\Models\User;
 use Database\Seeders\LessonTypeSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -276,4 +277,42 @@ it('снятие публикации атомарно: правки в том �
         ->assertJsonPath('title', 'Новое');
 
     expect($lesson->fresh()->title)->toBe('Новое');
+});
+
+it('отдаёт вес таксономии урока в show и списке и не даёт изменить его через урок', function () {
+    $user = User::factory()->create();
+    Sanctum::actingAs($user);
+
+    $lesson = lessonFor($user);
+
+    $taxonomy = Taxonomy::query()->create([
+        'parent_id' => -1,
+        'order' => 0,
+        'weight' => 7.25,
+    ]);
+    $lesson->taxonomies()->attach($taxonomy->id);
+
+    $this->getJson("/api/lessons/{$lesson->id}")
+        ->assertOk()
+        ->assertJsonPath('weight', 7.25);
+
+    $this->getJson('/api/lessons')
+        ->assertOk()
+        ->assertJsonPath('data.0.weight', 7.25);
+
+    // Вес приходит из таксономии, а сам урок его не редактирует.
+    $this->putJson("/api/lessons/{$lesson->id}", ['weight' => 1.0])
+        ->assertOk()
+        ->assertJsonPath('weight', 7.25);
+
+    expect((float) $taxonomy->fresh()->weight)->toBe(7.25);
+});
+
+it('новый узел таксономии получает вес 2.5 по умолчанию', function () {
+    $taxonomy = Taxonomy::query()->create([
+        'parent_id' => -1,
+        'order' => 0,
+    ]);
+
+    expect((float) $taxonomy->fresh()->weight)->toBe(2.5);
 });

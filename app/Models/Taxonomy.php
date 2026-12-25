@@ -27,10 +27,16 @@ class Taxonomy extends Model
         'user_id',
         'order',
         'test_resolver',
+        'weight',
+    ];
+
+    protected $attributes = [
+        'weight' => 2.5,
     ];
 
     protected $casts = [
         'parent_id' => 'integer',
+        'weight' => 'float',
     ];
 
     /**

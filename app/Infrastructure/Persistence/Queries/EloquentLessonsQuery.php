@@ -74,7 +74,7 @@ final class EloquentLessonsQuery implements LessonsQueryInterface
     {
         $query = Lesson::query()
             ->withCount('blocks')
-            ->with(['taxonomies:id']);
+            ->with(['taxonomies:id,weight']);
 
         if ($filter->ownerId !== null) {
             $query->where('user_id', $filter->ownerId->value);

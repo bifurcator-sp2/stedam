@@ -6,9 +6,12 @@ use App\Infrastructure\Blocks\TestGenerator\Support\GeneratorOptions;
 use App\Filament\Resources\Taxonomies\TaxonomyResource;
 use App\Models\Taxonomy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Livewire\Attributes\On;
 use SolutionForest\FilamentTree\Actions\DeleteAction;
 use SolutionForest\FilamentTree\Actions\EditAction;
+use SolutionForest\FilamentTree\Components\Tree;
 use SolutionForest\FilamentTree\Resources\Pages\TreePage;
 
 class TaxonomyTree extends TreePage
@@ -19,6 +22,23 @@ class TaxonomyTree extends TreePage
 
     public ?int $rootId = null;
 
+    /**
+     * ID узлов, чьи непосредственные дети уже загружены в дерево.
+     *
+     * Заполняется лениво: при открытии страницы — только корень (первый
+     * уровень потомков), дальше — при раскрытии конкретного узла.
+     *
+     * @var list<int>
+     */
+    public array $loadedParentIds = [];
+
+    /**
+     * ID развёрнутых узлов (их список детей показывается).
+     *
+     * @var list<int>
+     */
+    public array $expandedNodeIds = [];
+
     public function mount(int $root): void
     {
         abort_unless(
@@ -28,66 +48,149 @@ class TaxonomyTree extends TreePage
 
         $this->rootId = $root;
 
-        // Сворачиваем дерево при первой загрузке страницы.
-        //
-        // В пакете SolutionForest\FilamentTree нет свойства "по умолчанию
-        // свернуто". Зато есть нативная кнопка "Collapse All", которая
-        // сворачивает всё дерево через свой JS/Livewire. Кликаем её
-        // программно после готовности DOM.
-        //
-        // setTimeout(..., 100) — даёт Livewire/Alpine время отрендерить
-        // дерево; 100 мс надёжнее, чем $nextTick (которого нет в $this->js()).
-        $this->js(<<<'JS'
-            setTimeout(() => {
-                const btn = Array.from(document.querySelectorAll('button')).find(
-                    b => b.textContent.trim() === 'Collapse All'
-                );
-                if (btn) btn.click();
-            }, 100);
-        JS);
+        // На открытии страницы показываем корень и первый уровень потомков.
+        // Остальные ветки догружаются при раскрытии конкретного узла.
+        $this->loadedParentIds = [$root];
+        $this->expandedNodeIds = [$root];
+    }
+
+    protected function makeTree(): Tree
+    {
+        // Свой view нужен для ленивой загрузки: пакетный item.blade.php
+        // рендерит детей только из предзагруженной связи children.
+        return parent::makeTree()->view('filament.taxonomy-tree.tree');
     }
 
     // ────────────────────────────────────────────────────────────────────
-    // БЫСТРАЯ ЗАГРУЗКА
+    // ЛЕНИВАЯ ЗАГРУЗКА
     // ────────────────────────────────────────────────────────────────────
     //
-    // Раньше: getDescendantIds() делал while-цикл с N+1 запросов
-    // (запрос на каждый уровень дерева). На глубоком дереве — десятки
-    // запросов и заметная задержка.
-    //
-    // Теперь: descendantsAndSelf() из staudenmeir/laravel-adjacency-list
-    // разворачивает всё ОДНИМ рекурсивным CTE (PostgreSQL WITH RECURSIVE).
-    // Один запрос независимо от глубины.
+    // Загружаем не всё поддерево, а только корень + детей тех узлов, которые
+    // уже раскрывались. При открытии страницы это корень и один первый
+    // уровень потомков. При раскрытии узла в $loadedParentIds добавляется
+    // его ID — следующий запрос забирает только его непосредственных детей.
 
     protected function getTreeQuery(): Builder
     {
-        $ids = $this->getDescendantIds($this->rootId);
+        if ($this->rootId === null) {
+            return Taxonomy::query()->whereRaw('1 = 0');
+        }
+
+        $parentIds = array_values(array_unique([
+            (int) $this->rootId,
+            ...array_map('intval', $this->loadedParentIds),
+        ]));
 
         return Taxonomy::query()
             ->withCount('children')
             ->with(['translations'])
-            ->whereIn('id', $ids)
+            ->where(function (Builder $query) use ($parentIds): void {
+                $query->where('id', $this->rootId)
+                    ->orWhereIn('parent_id', $parentIds);
+            })
             ->orderBy('order')
             ->orderBy('id');
     }
 
     /**
-     * Все потомки корня (включая сам корень) — одним CTE.
-     *
-     * @return int[]
+     * Пакет по умолчанию добавляет with('children') ко всем записям — это
+     * загрузило бы детей всех узлов сразу и убило ленивость. Дети берутся
+     * из уже загруженного набора записей в getRecords().
      */
-    protected function getDescendantIds(?int $rootId): array
+    protected function getWithRelationQuery(): Builder
     {
-        if (! $rootId) {
-            return [];
+        return $this->getTreeQuery();
+    }
+
+    /**
+     * Собирает из плоского набора записей связи children для уже загруженных
+     * родителей. Не загруженные узлы получают пустую коллекцию — это важно
+     * для item.blade.php: там по relationLoaded/children_count решается,
+     * рисовать ли кнопку раскрытия и список детей.
+     */
+    #[On('refreshTree')]
+    public function getRecords(): ?Collection
+    {
+        $records = parent::getRecords();
+
+        if ($records === null) {
+            return null;
         }
 
-        $root = Taxonomy::find($rootId);
-        if ($root === null) {
-            return [];
+        $childrenByParent = $records->groupBy('parent_id');
+
+        foreach ($records as $record) {
+            $record->setRelation(
+                'children',
+                $childrenByParent->get($record->getKey(), new Collection()),
+            );
         }
 
-        return $root->descendantsAndSelf()->pluck('id')->all();
+        return $records;
+    }
+
+    /**
+     * Действия edit/delete должны находить запись даже вне текущего
+     * загруженного окна — иначе открытие модалки формы может ломаться.
+     */
+    protected function resolveTreeRecord(?string $key): ?Model
+    {
+        if ($key === null) {
+            return null;
+        }
+
+        return Taxonomy::query()->find($key);
+    }
+
+    public function getNodeCollapsedState(?Model $record = null): bool
+    {
+        if ($record === null) {
+            return true;
+        }
+
+        return ! in_array((int) $record->getKey(), $this->expandedNodeIds, true);
+    }
+
+    /**
+     * Раскрыть/свернуть узел. При первом раскрытии подгружает только его
+     * непосредственных детей; повторное раскрытие уже загруженных детей
+     * дополнительных запросов не делает.
+     */
+    public function toggleNode(int $id): void
+    {
+        if ($this->rootId === null) {
+            return;
+        }
+
+        $node = Taxonomy::query()->find($id);
+
+        if ($node === null) {
+            return;
+        }
+
+        // Не даём раскрыть узел, который не относится к загруженному окну
+        // (защита от манипуляции публичным состоянием Livewire).
+        if ($id !== (int) $this->rootId
+            && ! in_array((int) $node->parent_id, $this->loadedParentIds, true)
+        ) {
+            return;
+        }
+
+        if (in_array($id, $this->expandedNodeIds, true)) {
+            $this->expandedNodeIds = array_values(array_diff($this->expandedNodeIds, [$id]));
+        } else {
+            if (! in_array($id, $this->loadedParentIds, true)) {
+                $this->loadedParentIds[] = $id;
+            }
+
+            if (! in_array($id, $this->expandedNodeIds, true)) {
+                $this->expandedNodeIds[] = $id;
+            }
+        }
+
+        // Сбрасываем кеш набора записей, чтобы следующий рендер перезапросил
+        // детей только что раскрытого узла.
+        $this->records = null;
     }
 
     // ────────────────────────────────────────────────────────────────────

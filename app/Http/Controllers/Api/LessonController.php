@@ -68,7 +68,7 @@ class LessonController
         $lessonId = (int) $lesson->id()->value;
 
         $model = Lesson::query()->findOrFail($lessonId);
-        $model->load(['blocks.block', 'lessonBlockAsTests.block']);
+        $model->load(['blocks.block', 'lessonBlockAsTests.block', 'taxonomies']);
 
         return response()->json(new LessonResource($model), 201);
     }

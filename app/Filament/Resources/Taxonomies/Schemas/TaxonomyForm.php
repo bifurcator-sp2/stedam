@@ -55,6 +55,12 @@ class TaxonomyForm
                     ->defaultItems(1)
                     ->addActionLabel('Добавить перевод'),
 
+                TextInput::make('weight')
+                    ->label('Вес')
+                    ->numeric()
+                    ->default(2.5)
+                    ->required(),
+
                 Section::make('Генератор заданий')
                     ->description(
                         'Привязка к узлу дерева.'

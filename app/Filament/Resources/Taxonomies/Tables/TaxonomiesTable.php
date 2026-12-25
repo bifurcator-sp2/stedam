@@ -40,6 +40,10 @@ class TaxonomiesTable
                     ->label('Порядок')
                     ->sortable(),
 
+                TextColumn::make('weight')
+                    ->label('Вес')
+                    ->sortable(),
+
                 TextColumn::make('deleted_at')
                     ->label('Удалено')
                     ->dateTime()

@@ -29,6 +29,8 @@ class LessonListResource extends JsonResource
             'updated_at' => $this->updated_at?->toISOString(),
             // Возвращаем массив ID таксономий
             'taxonomy_ids' => $this->whenLoaded('taxonomies', fn () => $this->taxonomies->pluck('id')->toArray()),
+            // Вес узла таксономии, к которому непосредственно относится урок.
+            'weight' => $this->taxonomies->first()?->weight,
             // Срез «актуальных уроков» для текущего ученика (unassigned/
             // assigned/continue/grades). Вычисляется только в списках,
             // где он реально нужен; иначе ключа в ответе нет.
