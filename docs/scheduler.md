@@ -427,14 +427,14 @@ migrate + pest на чистой БД агент не должен делать 
 
 ### 2.3.6. Course и legacy-модели
 
-- `CourseAssignment` (и таблица `course_assignments`) — deprecated. Записи этой таблицы
-  игнорируются новой подсистемой; связь ученика с курсом — `plane_schedules_users`.
+- `CourseAssignment` (и таблица `course_assignments`) — **удалён**. Миграция
+  `2026_12_28_100000_drop_course_assignments_table` удаляет таблицу, старые данные
+  не мигрировались; связь ученика с курсом — `plane_schedules_users`.
 - Прогресс плана хранится в `plane_schedules_users` (`completion`/`grade`) и
   рассчитывается по `learns` соответствующего плана в пределах его домена (те же
   стратегии, что в main, но с правила планаом по плану). Хранение прогресса в старом агрегате
   не используется. Старые действия назначения курса (`AssignCourseAction` и связанные)
-  переводятся на план-запись и прогресс плана [решение §2]; сама сущность/таблица
-  `CourseAssignment` остаётся deprecated.
+  удалены; запись идёт через `EnrollStudentAction`/self-enrollment, прогресс — по плану.
 - Порог допуска (`next_lesson_threshold` у курса и типа урока, `threshold_multipler`,
   `AdmissionChecker`/`SequentialAdmissionStrategy`) сохраняется в коде и БД, но не
   участвует в решениях о доступе и пока помечается dormant/deprecated. Удаление — позже.
@@ -1165,6 +1165,22 @@ Hard-ограничения плана:
   Реальные фоновые планы правки виртуальных планов не затрагивают: их ручные
   правки по-прежнему задаются через `domain_rules.cycleOverrides`.
 - В ответе уроки, затронутые правкой, имеют `manual: true`.
+
+### 2.5.10. Уведомления о записи на курс
+
+- Уведомление отправляется `StudentEnrollmentService` только при создании новой
+  активной записи `plane_schedules_users`; повторный вызов `enroll()` сообщение не
+  дублирует.
+- Два раздельных сообщения (оба — `ScheduleNotification`, канал `database` + push):
+  - самостоятельная запись (`scheduler_id == user_id`):
+    `type = CourseAddedToSchedule`, заголовок «Курс добавлен в расписание»,
+    текст «Вы добавили курс $course в свое расписание»;
+  - запись другим пользователем:
+    `type = StudentEnrolled`, заголовок «Вы записаны на курс»,
+    текст «Пользователь $user записал Вас $course».
+- Payload: `course: {id, title}` (расшифровка `$course`), `plan_id`, `domain_id`;
+  для второго сообщения дополнительно `user: {id, name}` (расшифровка `$user`).
+- Старый `CourseAssignmentNotification` и его контур удалены.
 
 ## 2.6. Application-слой
 

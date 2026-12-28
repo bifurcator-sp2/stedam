@@ -12,6 +12,7 @@ use App\Application\RequestedActions\Actions\RegisterApprovalAction;
 use App\Domain\RequestedActions\Enums\ApprovalResult;
 use App\Domain\RequestedActions\ValueObjects\UserId;
 use App\Http\Resources\RequestedActionListResource;
+use App\Models\RequestedAction;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,7 +28,8 @@ use Illuminate\Http\Response;
  *  - GET  approve-action/form    → getApprovalForm;
  *  - POST approve-action/approve → registerApproval.
  *
- * Обязательный параметр `action` — alias обработчика (`StudentToTeacher`).
+ * Обязательный параметр `action` — alias обработчика
+ * (`StudentToTeacher`, `TeacherInviteStudent`, `StudentToPlaneSchedule`).
  * Инициатор/отвечающий берётся из `auth()`. Остальные параметры — плоские
  * ключи запроса, уходят в `arguments` handler'а и затем в payload.
  *
@@ -74,11 +76,11 @@ final readonly class RequestedActionsController
         return response()->json([
             'data' => RequestedActionListResource::collection(collect($result->items))->resolve($request),
             'meta' => [
-                'current_page'   => $result->page,
-                'per_page'       => $result->perPage,
+                'current_page' => $result->page,
+                'per_page' => $result->perPage,
                 'has_more_pages' => $result->hasMorePages(),
-                'from'           => $result->items === [] ? null : ($result->page - 1) * $result->perPage + 1,
-                'to'             => $result->items === [] ? null : ($result->page - 1) * $result->perPage + count($result->items),
+                'from' => $result->items === [] ? null : ($result->page - 1) * $result->perPage + 1,
+                'to' => $result->items === [] ? null : ($result->page - 1) * $result->perPage + count($result->items),
             ],
             // Справочник типов заявок с локализованными названиями — один на весь ответ.
             'types' => $this->requestedActionTypes(),
@@ -89,9 +91,12 @@ final readonly class RequestedActionsController
      * GET request-action/form — описание формы запроса на действие.
      *
      * Параметры (query-строка):
-     *  - `action`    — обязательный alias обработчика (`StudentToTeacher`).
+     *  - `action`    — обязательный alias обработчика (`StudentToTeacher`,
+     *    `TeacherInviteStudent` или `StudentToPlaneSchedule`).
      *  - domain-параметры handler'а — любые плоские ключи; для
-     *    `StudentToTeacher` обязателен `teacher_id` (int > 0), иначе 422.
+     *    `StudentToTeacher` обязателен `teacher_id` (int > 0), для
+     *    `TeacherInviteStudent` — `student_id` (int > 0), для
+     *    `StudentToPlaneSchedule` — `plane_schedule_id` (int > 0), иначе 422.
      *    Инициатор (`user_id`) в аргументы подставляется из `auth()`,
      *    значение из запроса игнорируется.
      *
@@ -99,7 +104,9 @@ final readonly class RequestedActionsController
      * `text` может быть токен `$user` (как в текстах уведомлений), его
      * расшифровка — `user: {id, name}` в том же ответе. Если инициатор уже
      * ученик указанного преподавателя — 409
-     * `{message, code: ALREADY_STUDENT_OF_TEACHER, user: {id, name}}`.
+     * `{message, code: ALREADY_STUDENT_OF_TEACHER, user: {id, name}}`;
+     * если приглашаемый уже ученик преподавателя — 409
+     * `{message, code: ALREADY_TEACHER_OF_STUDENT, user: {id, name}}`.
      */
     public function form(Request $request, GetRequestFormAction $action): JsonResponse
     {
@@ -115,11 +122,14 @@ final readonly class RequestedActionsController
      * POST request-action/request — создаёт агрегат (запрос на действие).
      *
      * Параметры (тело запроса):
-     *  - `action`    — обязательный alias обработчика (`StudentToTeacher`).
+     *  - `action`    — обязательный alias обработчика (`StudentToTeacher`,
+     *    `TeacherInviteStudent` или `StudentToPlaneSchedule`).
      *  - `approve`   — ответ пользователя на форму: `true` создаёт агрегат,
      *    `false`/отсутствие → 422 USER_REQUEST_DECLINED, агрегат не создаётся.
      *  - domain-параметры handler'а — любые плоские ключи; для
-     *    `StudentToTeacher` обязателен `teacher_id` (int > 0).
+     *    `StudentToTeacher` обязателен `teacher_id` (int > 0), для
+     *    `TeacherInviteStudent` — `student_id` (int > 0), для
+     *    `StudentToPlaneSchedule` — `plane_schedule_id` (int > 0).
      *    Инициатор (`user_id`) подставляется из `auth()`.
      *
      * Успех — 201 `{id, handler, status}`; повторный запрос идемпотентен
@@ -152,7 +162,8 @@ final readonly class RequestedActionsController
      * GET approve-action/form — описание формы принятия запроса.
      *
      * Параметры (query-строка):
-     *  - `action` — обязательный alias обработчика (`StudentToTeacher`).
+     *  - `action` — обязательный alias обработчика (`StudentToTeacher`
+     *    или `TeacherInviteStudent`).
      *  - `id`     — обязательный id агрегата (int ≥ 1). Отсутствует или
      *    невалиден → 422 (правило валидации).
      *  - domain-параметры handler'а передаются в `arguments` как есть.
@@ -177,7 +188,8 @@ final readonly class RequestedActionsController
      * POST approve-action/approve — голос приёмщика по запросу.
      *
      * Параметры (тело запроса):
-     *  - `action`  — обязательный alias обработчика (`StudentToTeacher`).
+     *  - `action`  — обязательный alias обработчика (`StudentToTeacher`
+     *    или `TeacherInviteStudent`).
      *  - `id`      — обязательный id агрегата (int ≥ 1); невалиден → 422.
      *  - `approve` — необязательный boolean: `true` — голос «за», `false`
      *    или отсутствие — «против» (голос всё равно записывается).
@@ -246,7 +258,7 @@ final readonly class RequestedActionsController
     /**
      * Уникальные id получателей из payload.consumers всех заявок страницы.
      *
-     * @param  list<\App\Models\RequestedAction>  $items
+     * @param  list<RequestedAction>  $items
      * @return list<int>
      */
     private function recipientsOf(array $items): array

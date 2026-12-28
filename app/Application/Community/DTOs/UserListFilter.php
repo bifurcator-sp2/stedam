@@ -19,10 +19,7 @@ use App\Domain\Community\ValueObjects\RelationView;
  *                  на другом конце (см. RelationView);
  *   — roleNames  — роли, которыми человек должен обладать ОДНОВРЕМЕННО
  *                  (комбинация с relation: например «мои ученики,
- *                  имеющие роль parent»);
- *   — assignForCourseId — id курса; null — фильтра нет. Если задан,
- *                  из выдачи исключаются пользователи, уже назначенные
- *                  на этот курс (для экрана выбора учеников к назначению).
+ *                  имеющие роль parent»).
  */
 final readonly class UserListFilter
 {
@@ -34,7 +31,6 @@ final readonly class UserListFilter
         public bool $searchById = false,
         public ?RelationView $relation = null,
         public array $roleNames = [],
-        public ?int $assignForCourseId = null,
     ) {}
 
     public static function default(): self

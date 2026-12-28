@@ -115,14 +115,30 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
     ): Paginator {
         $query = CourseModel::query()
             ->whereIn('id', function ($sub) use ($studentId) {
-                $sub->select('course_id')
-                    ->from('course_assignments')
-                    ->where('student_id', $studentId->value);
+                $sub->select('plane_schedules.object_id')
+                    ->from('plane_schedules_users')
+                    ->join('plane_schedules', 'plane_schedules.id', '=', 'plane_schedules_users.plane_schedule_id')
+                    ->where('plane_schedules_users.user_id', $studentId->value)
+                    ->whereNull('plane_schedules_users.deleted_at')
+                    ->whereNull('plane_schedules.deleted_at')
+                    ->where('plane_schedules.object', 'course');
             });
 
         $this->applyFilters($query, $taxId, $search);
 
         return $this->paginate($query, $page, $perPage);
+    }
+
+    public function isAssignedToStudent(CourseId $courseId, UserId $studentId): bool
+    {
+        return DB::table('plane_schedules_users')
+            ->join('plane_schedules', 'plane_schedules.id', '=', 'plane_schedules_users.plane_schedule_id')
+            ->where('plane_schedules_users.user_id', $studentId->value)
+            ->whereNull('plane_schedules_users.deleted_at')
+            ->whereNull('plane_schedules.deleted_at')
+            ->where('plane_schedules.object', 'course')
+            ->where('plane_schedules.object_id', $courseId->value)
+            ->exists();
     }
 
     /**

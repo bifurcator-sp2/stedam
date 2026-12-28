@@ -48,6 +48,13 @@ class UserDataForm
                     ])
                     ->native(false),
 
+                TextInput::make('city')
+                    ->label('Город')
+                    ->formatStateUsing(fn ($state) => is_array($state) ? ($state['name'] ?? null) : $state)
+                    ->disabled()
+                    ->dehydrated(false)
+                    ->helperText('Заполняется через API городов (JSON-схема city).'),
+
                 Select::make('country_id')
                     ->label('Страна')
                     ->relationship(

@@ -16,9 +16,9 @@ use Illuminate\Database\DatabaseManager;
  * состоянием внутрь Application-слоя.
  *
  * Ограничение: покрывает только ОДНО соединение. Если Learn когда-нибудь
- * уедет на отдельную БД, AssignCourseAction перестанет быть атомарным —
- * назначение сохранится, а прохождения нет. Пока обе таблицы в одной БД
- * (PostgreSQL по умолчанию), это работает.
+ * уедет на отдельную БД, создание плана/записи и материализация learns
+ * перестанут быть атомарными. Пока обе таблицы в одной БД (PostgreSQL по
+ * умолчанию), это работает.
  */
 final readonly class EloquentTransactionManager implements TransactionManagerInterface
 {

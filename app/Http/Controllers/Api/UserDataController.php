@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Application\Cities\DTOs\CityData;
 use App\Http\Controllers\Controller;
 use App\Models\UserData;
 use Illuminate\Http\JsonResponse;
@@ -128,6 +129,11 @@ class UserDataController extends Controller
      */
     private function validateData(Request $request): array
     {
+        $allowedSources = array_values(array_unique(array_merge(
+            array_keys((array) config('geo.providers', [])),
+            ['user'],
+        )));
+
         $validator = Validator::make($request->all(), [
             // string('first_name')->nullable()
             'first_name' => ['nullable', 'string', 'max:255'],
@@ -151,6 +157,24 @@ class UserDataController extends Controller
                 'integer',
                 Rule::exists('countries', 'id')->whereNull('deleted_at'),
             ],
+            // Единая JSON-схема города (docs/city-resolution-api-spec.md §2.2).
+            'city' => ['nullable', 'array'],
+            'city.name' => ['required_with:city', 'string', 'max:255'],
+            'city.region' => ['nullable', 'string', 'max:255'],
+            'city.country_code' => ['nullable', 'string', 'size:2', 'alpha'],
+            'city.source' => ['required_with:city', 'string', Rule::in($allowedSources)],
+            'city.source_id' => ['nullable', 'string', 'max:255'],
+            'city.source_id_type' => ['nullable', 'string', 'max:50'],
+            'city.lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'city.lon' => ['nullable', 'numeric', 'between:-180,180'],
+            'city.status' => ['nullable', Rule::in([
+                CityData::STATUS_VERIFIED,
+                CityData::STATUS_UNVERIFIED,
+                CityData::STATUS_MANUAL,
+            ])],
+            'city.raw' => ['nullable', 'string', 'max:255'],
+            'city.resolved_at' => ['nullable', 'date'],
+
             'direction' => ['nullable', Rule::in(['ltr', 'rtl'])],
             // ==========================================
             // Валидация настроек (JSON)
@@ -197,7 +221,56 @@ class UserDataController extends Controller
             'settings.ink.tiltEnabled' => ['nullable', 'boolean'],
         ]);
 
-        return $validator->validate();
+        $validator->after(function ($validator) use ($request): void {
+            $city = $request->input('city');
+
+            if (! is_array($city)) {
+                return;
+            }
+
+            $source = $city['source'] ?? null;
+
+            // Для ручного города (user) идентификатор провайдера не нужен.
+            if ($source === 'user' || $source === null) {
+                return;
+            }
+
+            if (blank($city['country_code'] ?? null)) {
+                $validator->errors()->add('city.country_code', 'Для города из провайдера нужен код страны.');
+            }
+
+            if (blank($city['source_id'] ?? null)) {
+                $validator->errors()->add('city.source_id', 'Для города из провайдера нужен source_id.');
+            }
+
+            if (blank($city['source_id_type'] ?? null)) {
+                $validator->errors()->add('city.source_id_type', 'Для города из провайдера нужен source_id_type.');
+            }
+        });
+
+        $data = $validator->validate();
+
+        if (isset($data['city']) && is_array($data['city'])) {
+            $city = $data['city'];
+
+            if (($city['source'] ?? null) === 'user') {
+                // Ручной ввод не привязан к внешнему идентификатору.
+                $city['source_id'] = null;
+                $city['source_id_type'] = 'manual';
+                $city['status'] = $city['status'] ?? CityData::STATUS_UNVERIFIED;
+            } else {
+                $city['status'] = $city['status'] ?? CityData::STATUS_VERIFIED;
+                $city['resolved_at'] = $city['resolved_at'] ?? now()->toISOString();
+            }
+
+            if (isset($city['country_code']) && is_string($city['country_code'])) {
+                $city['country_code'] = strtoupper($city['country_code']);
+            }
+
+            $data['city'] = $city;
+        }
+
+        return $data;
     }
 
     /**
@@ -216,6 +289,7 @@ class UserDataController extends Controller
             'age' => $userData->age,
             'gender' => $userData->gender,
             'country_id' => $userData->country_id,
+            'city' => $userData->city,
             'direction' => $userData->direction,
             'settings' => $userData->settings,
             'country' => $userData->country ? [

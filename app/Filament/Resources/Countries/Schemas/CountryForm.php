@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Countries\Schemas;
 
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Schema;
@@ -29,6 +30,15 @@ class CountryForm
                     ->label('Телефонный код')
                     ->maxLength(10)
                     ->helperText('Например: +7, +1'),
+
+                Select::make('city_provider')
+                    ->label('Провайдер городов')
+                    ->options(collect(config('geo.providers', []))
+                        ->mapWithKeys(fn ($provider, $key) => [$key => $provider['label'] ?? $key])
+                        ->all())
+                    ->nullable()
+                    ->native(false)
+                    ->helperText('Пусто — провайдер по умолчанию ('.config('geo.default_provider').').'),
 
                 Toggle::make('is_active')
                     ->label('Активна')

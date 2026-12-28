@@ -9,10 +9,9 @@ use App\Domain\Course\ValueObjects\CourseId;
 /**
  * Курс изменён: шапка, темы или состав уроков.
  *
- * Слушатель RecalculateOnCourseChanged пересчитывает completion/grade
- * всех назначений — иначе статистика «залипает» после правки состава.
- *
- * Публикуется Application-слоем (EditCourse*Action) после успешного save().
+ * Публикуется Application-слоем (EditCourseHeaderAction) после успешного
+ * save(). Слушателей в контуре курсов больше нет: прогресс учеников теперь
+ * пересчитывается контекстом Scheduling по планам (plane_schedules_users).
  */
 final readonly class CourseChanged
 {

@@ -17,10 +17,8 @@ use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
 use Tests\Support\Fakes\FakeTransactionManager;
-use Tests\Support\Fakes\InMemoryCourseAssignmentRepository;
 use Tests\Support\Fakes\InMemoryCourseRepository;
 use Tests\Support\Fakes\InMemoryLessonReader;
-use Tests\Support\Fakes\RecordingCourseEnrollmentNotifier;
 
 /**
  * Набор подмен для тестов Application-слоя курсов.
@@ -30,8 +28,8 @@ use Tests\Support\Fakes\RecordingCourseEnrollmentNotifier;
  * действие, и хелпер не превращается в god-object.
  *
  * InMemoryLearnPort здесь НЕ создаётся: экшены, которые тестируются через
- * сцену (Assign/Unassign/Delete/EditHeader), от Learn не зависят. Тестам
- * стратегий нужен Learn — они создают порт сами, без сцены.
+ * сцену (Delete/EditHeader/List), от Learn не зависят. Тестам стратегий нужен
+ * Learn — они создают порт сами, без сцены.
  */
 final class CourseScene
 {
@@ -41,11 +39,7 @@ final class CourseScene
 
     public InMemoryCourseRepository $courses;
 
-    public InMemoryCourseAssignmentRepository $assignments;
-
     public InMemoryLessonReader $lessons;
-
-    public RecordingCourseEnrollmentNotifier $notifications;
 
     public int $nextCourseId = 1;
 
@@ -54,9 +48,7 @@ final class CourseScene
         $this->transaction = new FakeTransactionManager();
         $this->events = new FakeDispatcher();
         $this->courses = new InMemoryCourseRepository();
-        $this->assignments = new InMemoryCourseAssignmentRepository();
         $this->lessons = new InMemoryLessonReader();
-        $this->notifications = new RecordingCourseEnrollmentNotifier();
     }
 
     /**

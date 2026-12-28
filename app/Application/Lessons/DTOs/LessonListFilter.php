@@ -21,7 +21,8 @@ use App\Domain\Lessons\ValueObjects\UserId;
  *   — orderBy      — колонка сортировки (по умолчанию — по id, от новых);
  *   — scope        — срез «актуальных уроков» по learns пользователя
  *                    (null — без фильтра); сортировка задаётся срезом;
- *   — viewerId     — пользователь, чьи learns учитывает срез.
+ *   — viewerId     — пользователь, по learns которого ограничивается выборка
+ *                    «актуальных уроков» (learn с schedule_date) и срез.
  */
 final readonly class LessonListFilter
 {

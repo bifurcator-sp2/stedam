@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Application\RequestedActions\Actions\CreateRequestedActionAction;
+use App\Domain\RequestedActions\ValueObjects\UserId as RequestedActionUserId;
+use App\Models\Lesson;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -38,9 +41,57 @@ function linkParent(int $parentId, int $childId): void
 /**
  * Валидное тело создания курса.
  *
- * @param array<string, mixed> $overrides
+ * @param  array<string, mixed>  $overrides
  * @return array<string, mixed>
  */
+/**
+ * Записать ученика на курс через план расписания (plane_schedules_users).
+ */
+function enrollStudentCourse(User $student, int $courseId, ?int $schedulerId = null): void
+{
+    $schedulerId ??= $student->id;
+
+    $domainId = DB::table('learn_domains')
+        ->where('user_id', $student->id)
+        ->where('type', 'personal')
+        ->value('id');
+
+    if ($domainId === null) {
+        $domainId = DB::table('learn_domains')->insertGetId([
+            'user_id' => $student->id,
+            'type' => 'personal',
+            'timezone' => 'UTC',
+            'title' => 'Личное обучение',
+            'rules' => json_encode(['version' => 1, 'limits' => ['max_minutes_per_day' => 720]]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    $planId = DB::table('plane_schedules')->insertGetId([
+        'user_id' => $schedulerId,
+        'date_from' => now(),
+        'duration' => 1,
+        'date_to' => now()->addHour(),
+        'object' => 'course',
+        'object_id' => $courseId,
+        'learn_domain_id' => $domainId,
+        'rules' => json_encode([]),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    DB::table('plane_schedules_users')->insert([
+        'plane_schedule_id' => $planId,
+        'user_id' => $student->id,
+        'scheduler_id' => $schedulerId,
+        'completion' => 0,
+        'grade' => 0,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+}
+
 function coursePayload(array $overrides = []): array
 {
     return [
@@ -237,8 +288,7 @@ it('детальный курс отдаёт состав и флаги прав
     $this->getJson("/api/courses/{$id}")
         ->assertOk()
         ->assertJsonPath('can.edit', true)
-        ->assertJsonPath('can.delete', true)
-        ->assertJsonPath('can.assign', true);
+        ->assertJsonPath('can.delete', true);
 });
 
 it('чужой авторский курс не виден учителю', function () {
@@ -483,9 +533,9 @@ it('маршруты отдельных операций над темами у�
 /**
  * Урок в БД с карточкой (тип, название, описание).
  */
-function apiLesson(string $title, string $description, string $type): \App\Models\Lesson
+function apiLesson(string $title, string $description, string $type): Lesson
 {
-    return \App\Models\Lesson::query()->create([
+    return Lesson::query()->create([
         'user_id' => apiUserWithRole('teacher')->id,
         'locale' => 'ru',
         'title' => $title,
@@ -538,191 +588,6 @@ it('store, show и update отдают одинаковую форму курс�
 });
 
 // ---------------------------------------------------------------------
-// Назначения
-// ---------------------------------------------------------------------
-
-it('назначает курс ученику и возвращает назначение', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $studentId = apiUserWithRole('student')->id;
-
-    $response = $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
-        ->assertCreated();
-
-    expect($response->json('data'))->toHaveCount(1)
-        ->and($response->json('data.0.student_id'))->toBe($studentId)
-        ->and($response->json('data.0.course_id'))->toBe($id)
-        ->and((float) $response->json('data.0.completion'))->toBe(0.0)
-        ->and((float) $response->json('data.0.grade'))->toBe(0.0);
-});
-
-it('назначает курс нескольких учеников и возвращает массив', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $first = apiUserWithRole('student')->id;
-    $second = apiUserWithRole('student')->id;
-
-    $response = $this->postJson("/api/courses/{$id}/assignments", ['students' => [$first, $second]])
-        ->assertCreated();
-
-    expect(array_column($response->json('data'), 'student_id'))->toBe([$first, $second]);
-});
-
-it('пустой students отклоняется валидацией', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-
-    $this->postJson("/api/courses/{$id}/assignments", [])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['students']);
-
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => []])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['students']);
-});
-
-it('дубль в students отклоняется валидацией', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $studentId = apiUserWithRole('student')->id;
-
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId, $studentId]])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['students.1']);
-});
-
-it('конфликт в батче откатывает всё назначение', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $assigned = apiUserWithRole('student')->id;
-    $fresh = apiUserWithRole('student')->id;
-
-    // Ученик уже назначен на курс — значит батч [fresh, assigned] конфликтует.
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$assigned]])->assertCreated();
-
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$fresh, $assigned]])
-        ->assertStatus(409)
-        ->assertJsonPath('code', 'course_already_assigned');
-
-    // Свежий ученик не должен остаться назначенным после отката.
-    $list = $this->getJson("/api/courses/{$id}/assignments")->assertOk();
-    expect(array_column($list->json('data'), 'student_id'))->toBe([$assigned]);
-});
-
-it('повторное назначение даёт 409', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $studentId = apiUserWithRole('student')->id;
-
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
-        ->assertCreated();
-
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
-        ->assertStatus(409)
-        ->assertJsonPath('code', 'course_already_assigned');
-});
-
-it('список назначений доступен автору и содержит label, user и meta', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $student = apiUserWithRole('student');
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$student->id]])
-        ->assertCreated();
-
-    $list = $this->getJson("/api/courses/{$id}/assignments")->assertOk();
-
-    expect($list->json('data'))->toHaveCount(1)
-        ->and($list->json('data.0.student_id'))->toBe($student->id)
-        ->and($list->json('data.0.label'))->toBe('$user')
-        ->and($list->json('data.0.user.id'))->toBe($student->id)
-        ->and($list->json('data.0.user.email'))->toBe($student->email)
-        ->and(array_keys($list->json('meta')))
-        ->toBe(['current_page', 'per_page', 'has_more_pages', 'from', 'to']);
-});
-
-it('список назначений ищет ученика по id через search', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $first = apiUserWithRole('student')->id;
-    $second = apiUserWithRole('student')->id;
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$first, $second]])
-        ->assertCreated();
-
-    $found = $this->getJson("/api/courses/{$id}/assignments?search={$first}")->assertOk();
-
-    expect(array_column($found->json('data'), 'student_id'))->toBe([$first]);
-});
-
-it('список назначений ищет email только по полному совпадению', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-
-    $exact = apiUserWithRole('student');
-    $exact->update(['email' => 'exact.student@example.com']);
-    $similar = apiUserWithRole('student');
-    $similar->update(['email' => 'exact.student@example.com.school']);
-
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$exact->id, $similar->id]])
-        ->assertCreated();
-
-    // Полный адрес находит только точное совпадение, не похожий адрес.
-    $found = $this->getJson("/api/courses/{$id}/assignments?search=".urlencode('exact.student@example.com'))
-        ->assertOk();
-    expect(array_column($found->json('data'), 'student_id'))->toBe([$exact->id]);
-
-    // Подстрока email больше не матчится.
-    $partial = $this->getJson("/api/courses/{$id}/assignments?search=".urlencode('exact.student@example'))
-        ->assertOk();
-    expect($partial->json('data'))->toBe([]);
-});
-
-it('пустой search ничего не фильтрует, короткий игнорируется', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $this->postJson("/api/courses/{$id}/assignments", [
-        'students' => [apiUserWithRole('student')->id, apiUserWithRole('student')->id],
-    ])->assertCreated();
-
-    expect($this->getJson("/api/courses/{$id}/assignments?search=")->json('data'))->toHaveCount(2)
-        ->and($this->getJson("/api/courses/{$id}/assignments?search=ab")->json('data'))->toHaveCount(2);
-});
-
-it('список назначений пагинируется по has_more_pages', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    foreach (range(1, 3) as $_) {
-        $this->postJson("/api/courses/{$id}/assignments", ['students' => [apiUserWithRole('student')->id]])
-            ->assertCreated();
-    }
-
-    $first = $this->getJson("/api/courses/{$id}/assignments?per_page=2&page=1")->assertOk();
-    expect($first->json('data'))->toHaveCount(2)
-        ->and($first->json('meta.current_page'))->toBe(1)
-        ->and($first->json('meta.per_page'))->toBe(2)
-        ->and($first->json('meta.has_more_pages'))->toBeTrue()
-        ->and($first->json('meta.from'))->toBe(1)
-        ->and($first->json('meta.to'))->toBe(2);
-
-    $second = $this->getJson("/api/courses/{$id}/assignments?per_page=2&page=2")->assertOk();
-    expect($second->json('data'))->toHaveCount(1)
-        ->and($second->json('meta.has_more_pages'))->toBeFalse()
-        ->and($second->json('meta.from'))->toBe(3)
-        ->and($second->json('meta.to'))->toBe(3);
-});
-
-it('снятие назначения возвращает 204', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $studentId = apiUserWithRole('student')->id;
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
-        ->assertCreated();
-
-    $this->deleteJson("/api/courses/{$id}/assignments/{$studentId}")->assertNoContent();
-
-    expect($this->getJson("/api/courses/{$id}/assignments")->json('data'))->toHaveCount(0);
-});
-
-// ---------------------------------------------------------------------
 // Видимость назначенных курсов (student / parent)
 // ---------------------------------------------------------------------
 
@@ -738,8 +603,8 @@ it('студент видит только назначенный ему кур�
         ->json('id');
 
     $student = apiUserWithRole('student');
-    $this->postJson("/api/courses/{$own}/assignments", ['students' => [$student->id]])->assertCreated();
-    $this->postJson("/api/courses/{$systemId}/assignments", ['students' => [$student->id]])->assertCreated();
+    enrollStudentCourse($student, $own);
+    enrollStudentCourse($student, $systemId);
 
     Sanctum::actingAs($student);
 
@@ -774,7 +639,7 @@ it('родитель видит и открывает курсы своих де
     $courseId = $this->postJson('/api/courses', coursePayload())->json('id');
 
     $student = apiUserWithRole('student');
-    $this->postJson("/api/courses/{$courseId}/assignments", ['students' => [$student->id]])->assertCreated();
+    enrollStudentCourse($student, $courseId);
 
     $parent = apiUserWithRole('parent');
     linkParent($parent->id, $student->id);
@@ -803,83 +668,364 @@ it('родитель без детей не видит курс', function () {
 });
 
 // ---------------------------------------------------------------------
-// GET /api/courses/student-courses — «мои курсы» как ученика
+// GET /api/courses/student-courses — каталог курсов из публичных планов
 // ---------------------------------------------------------------------
 
-it('student-courses отдаёт назначенные курсы ровно в формате index', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $assigned = $this->postJson('/api/courses', coursePayload(['title' => 'Назначенный']))->json('id');
-    $this->postJson('/api/courses', coursePayload(['title' => 'Не назначен']))->assertCreated();
+/**
+ * Публичный (group.teacher) домен преподавателя. Учительский домен обычно
+ * создаётся слушателем роли, но для фикстуры обеспечиваем его явно.
+ */
+function studentCatalogTeacherDomain(User $teacher): int
+{
+    $id = DB::table('learn_domains')
+        ->where('user_id', $teacher->id)
+        ->where('type', 'group.teacher')
+        ->value('id');
 
-    Sanctum::actingAs(apiUserWithRole('admin'));
-    $system = $this->postJson('/api/courses', coursePayload(['title' => 'Системный', 'user_id' => null]))
-        ->assertCreated()
-        ->json('id');
+    if ($id !== null) {
+        return (int) $id;
+    }
 
-    $student = apiUserWithRole('student');
-    $this->postJson("/api/courses/{$assigned}/assignments", ['students' => [$student->id]])->assertCreated();
-    $this->postJson("/api/courses/{$system}/assignments", ['students' => [$student->id]])->assertCreated();
+    return (int) DB::table('learn_domains')->insertGetId([
+        'user_id' => $teacher->id,
+        'type' => 'group.teacher',
+        'timezone' => 'UTC',
+        'title' => 'Групповой домен',
+        'rules' => json_encode(['version' => 1, 'limits' => ['max_minutes_per_day' => 720]]),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+}
 
-    Sanctum::actingAs($student);
+function studentCatalogTaxonomy(string $title, int $parentId = -1, float $weight = 2.5): int
+{
+    $id = (int) DB::table('taxonomies')->insertGetId([
+        'parent_id' => $parentId,
+        'order' => 0,
+        'weight' => $weight,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
 
-    $studentCourses = $this->getJson('/api/courses/student-courses')->assertOk();
-    $index = $this->getJson('/api/courses')->assertOk();
+    DB::table('taxonomy_translations')->insert([
+        'taxonomy_id' => $id,
+        'locale' => 'ru',
+        'title' => $title,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
 
-    // Для ученика index и student-courses — один и тот же контракт.
-    expect($studentCourses->json())->toEqual($index->json())
-        ->and(array_column($studentCourses->json('data'), 'title'))
-        ->toEqualCanonicalizing(['Назначенный', 'Системный'])
-        ->and($studentCourses->json('data.0.themes'))->toBeNull();
-});
+    return $id;
+}
 
-it('student-courses показывает назначения даже при более сильной роли', function () {
+function studentCatalogCourse(
+    User $teacher,
+    string $title,
+    string $description = '',
+    bool $published = true,
+    ?int $taxId = null,
+): int {
+    return (int) DB::table('courses')->insertGetId([
+        'user_id' => $teacher->id,
+        'title' => $title,
+        'description' => $description,
+        'locale' => 'ru',
+        'tax_id' => $taxId,
+        'published' => $published,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+}
+
+/**
+ * @param  array<string, mixed>  $overrides
+ */
+function studentCatalogPlan(User $teacher, int $courseId, array $overrides = []): int
+{
+    return (int) DB::table('plane_schedules')->insertGetId([
+        'user_id' => $teacher->id,
+        'teacher_id' => $teacher->id,
+        'date_from' => now()->subDay(),
+        'duration' => 1,
+        'date_to' => now()->addMonth(),
+        'object' => 'course',
+        'object_id' => $courseId,
+        'learn_domain_id' => studentCatalogTeacherDomain($teacher),
+        'rules' => json_encode([]),
+        'created_at' => now(),
+        'updated_at' => now(),
+        ...$overrides,
+    ]);
+}
+
+function studentCatalogLesson(User $teacher, int $courseId, string $title = 'Урок'): int
+{
+    $lessonId = (int) DB::table('lessons')->insertGetId([
+        'user_id' => $teacher->id,
+        'title' => $title,
+        'locale' => 'ru',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $themeId = (int) DB::table('course_themes')->insertGetId([
+        'course_id' => $courseId,
+        'title' => 'Тема',
+        'order' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    DB::table('course_theme_lessons')->insert([
+        'theme_id' => $themeId,
+        'lesson_id' => $lessonId,
+        'order' => 1,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    return $lessonId;
+}
+
+function studentCatalogEnroll(int $planId, int $studentId): void
+{
+    DB::table('plane_schedules_users')->insert([
+        'plane_schedule_id' => $planId,
+        'user_id' => $studentId,
+        'scheduler_id' => $studentId,
+        'completion' => 0,
+        'grade' => 0,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+}
+
+it('student-courses отдаёт карточку опубликованного курса из публичного плана', function () {
     $teacher = apiUserWithRole('teacher');
-    Sanctum::actingAs($teacher);
-    $this->postJson('/api/courses', coursePayload(['title' => 'Свой курс']))->assertCreated();
-
-    $other = apiUserWithRole('teacher');
-    Sanctum::actingAs($other);
-    $assigned = $this->postJson('/api/courses', coursePayload(['title' => 'Назначенный']))->json('id');
-    $this->postJson("/api/courses/{$assigned}/assignments", ['students' => [$teacher->id]])->assertCreated();
-
-    Sanctum::actingAs($teacher);
-
-    // index учителя — его собственные курсы.
-    expect(array_column($this->getJson('/api/courses')->json('data'), 'title'))
-        ->toBe(['Свой курс']);
-
-    // student-courses — только назначения, «своих» курсов там нет.
-    expect(array_column($this->getJson('/api/courses/student-courses')->json('data'), 'title'))
-        ->toBe(['Назначенный']);
-});
-
-it('student-courses ищет и пагинирует как index', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-
-    $python = $this->postJson('/api/courses', coursePayload([
-        'title' => 'Python для начинающих',
-        'description' => 'Базовый курс',
-    ]))->json('id');
-    $algebra = $this->postJson('/api/courses', coursePayload([
-        'title' => 'Алгебра',
-        'description' => 'Курс для 8 класса',
-    ]))->json('id');
-
     $student = apiUserWithRole('student');
-    $this->postJson("/api/courses/{$python}/assignments", ['students' => [$student->id]])->assertCreated();
-    $this->postJson("/api/courses/{$algebra}/assignments", ['students' => [$student->id]])->assertCreated();
+
+    DB::table('user_data')->updateOrInsert(
+        ['user_id' => $teacher->id],
+        [
+            'last_name' => 'Иванов',
+            'first_name' => 'Иван',
+            'middle_name' => 'Иванович',
+            'city' => json_encode(['name' => 'Пекин', 'status' => 'unverified']),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ],
+    );
+
+    $parentTax = studentCatalogTaxonomy('Математика', -1, 1.5);
+    $childTax = studentCatalogTaxonomy('Алгебра', $parentTax, 2.5);
+    $courseId = studentCatalogCourse(
+        $teacher,
+        'Алгебра для 8 класса',
+        'Курс с углублённым изучением',
+        taxId: $childTax,
+    );
+    studentCatalogLesson($teacher, $courseId);
+    $planId = studentCatalogPlan($teacher, $courseId);
+
+    // План в личном домене ученика на тот же курс не должен давать строку в
+    // каталоге, но даёт признак «уже имел запись на курс».
+    enrollStudentCourse($student, $courseId);
 
     Sanctum::actingAs($student);
 
-    // Поиск — подстрока без учёта регистра по title и description.
+    $response = $this->getJson('/api/courses/student-courses')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $planId)
+        ->assertJsonPath('data.0.plane_schedule_id', $planId)
+        ->assertJsonPath('data.0.course_id', $courseId)
+        ->assertJsonPath('data.0.title', 'Алгебра для 8 класса')
+        ->assertJsonPath('data.0.description', 'Курс с углублённым изучением')
+        ->assertJsonPath('data.0.teacher_id', $teacher->id)
+        ->assertJsonPath('data.0.teacher.id', $teacher->id)
+        ->assertJsonPath('data.0.teacher.full_name', 'Иванов Иван Иванович')
+        ->assertJsonPath('data.0.teacher.city', 'Пекин')
+        ->assertJsonPath('data.0.lessons_count', 1)
+        ->assertJsonPath('data.0.weight', 2.5)
+        ->assertJsonPath('data.0.tax_id', $childTax)
+        ->assertJsonPath('data.0.breadcrumbs.0.id', $parentTax)
+        ->assertJsonPath('data.0.breadcrumbs.0.title', 'Математика')
+        ->assertJsonPath('data.0.breadcrumbs.1.id', $childTax)
+        ->assertJsonPath('data.0.breadcrumbs.1.title', 'Алгебра')
+        ->assertJsonPath('data.0.is_enrolled', false)
+        ->assertJsonPath('data.0.was_enrolled', true)
+        ->assertJsonPath('data.0.has_pending_request', false);
+
+    expect($response->json('data.0.date_from'))->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/');
+});
+
+it('student-courses не показывает черновики, удалённые планы и планы не-публичных доменов', function () {
+    $teacher = apiUserWithRole('teacher');
+    $student = apiUserWithRole('student');
+
+    $published = studentCatalogCourse($teacher, 'Опубликованный');
+    $publishedPlan = studentCatalogPlan($teacher, $published);
+
+    $draft = studentCatalogCourse($teacher, 'Черновик', published: false);
+    studentCatalogPlan($teacher, $draft);
+
+    $deletedPlanCourse = studentCatalogCourse($teacher, 'Удалённый план');
+    $deletedPlan = studentCatalogPlan($teacher, $deletedPlanCourse);
+    DB::table('plane_schedules')->where('id', $deletedPlan)->update(['deleted_at' => now()]);
+
+    $personalCourse = studentCatalogCourse($teacher, 'Личный домен');
+    $personalDomain = DB::table('learn_domains')
+        ->where('user_id', $student->id)
+        ->where('type', 'personal')
+        ->value('id');
+    if ($personalDomain === null) {
+        $personalDomain = DB::table('learn_domains')->insertGetId([
+            'user_id' => $student->id,
+            'type' => 'personal',
+            'timezone' => 'UTC',
+            'title' => 'Личный домен',
+            'rules' => json_encode(['version' => 1, 'limits' => ['max_minutes_per_day' => 720]]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+    studentCatalogPlan($teacher, $personalCourse, [
+        'learn_domain_id' => (int) $personalDomain,
+    ]);
+
+    Sanctum::actingAs($student);
+
+    $response = $this->getJson('/api/courses/student-courses')->assertOk();
+    expect(array_column($response->json('data'), 'plane_schedule_id'))->toBe([$publishedPlan]);
+});
+
+it('student-courses не показывает планы с date_to в прошлом', function () {
+    $teacher = apiUserWithRole('teacher');
+    $student = apiUserWithRole('student');
+
+    $activeCourse = studentCatalogCourse($teacher, 'Идущий курс');
+    $activePlan = studentCatalogPlan($teacher, $activeCourse, [
+        'date_to' => now()->addHour(),
+    ]);
+
+    $pastCourse = studentCatalogCourse($teacher, 'Завершённый курс');
+    studentCatalogPlan($teacher, $pastCourse, [
+        'date_from' => now()->subDays(2),
+        'date_to' => now()->subHour(),
+    ]);
+
+    Sanctum::actingAs($student);
+
+    $response = $this->getJson('/api/courses/student-courses')->assertOk();
+    expect(array_column($response->json('data'), 'plane_schedule_id'))->toBe([$activePlan]);
+});
+
+it('student-courses отмечает активную заявку StudentToPlaneSchedule признаком has_pending_request', function () {
+    $teacher = apiUserWithRole('teacher');
+    $student = apiUserWithRole('student');
+    $otherStudent = apiUserWithRole('student');
+
+    $courseId = studentCatalogCourse($teacher, 'Курс с заявкой');
+    $planId = studentCatalogPlan($teacher, $courseId);
+
+    $action = app(CreateRequestedActionAction::class)->execute(
+        new RequestedActionUserId($student->id),
+        ['plane_schedule_id' => $planId, 'approve' => true],
+        'StudentToPlaneSchedule',
+    );
+    $actionId = $action->id()->value;
+
+    Sanctum::actingAs($student);
+    $this->getJson('/api/courses/student-courses')
+        ->assertOk()
+        ->assertJsonPath('data.0.plane_schedule_id', $planId)
+        ->assertJsonPath('data.0.has_pending_request', true);
+
+    // У другого пользователя заявки на этот план нет.
+    Sanctum::actingAs($otherStudent);
+    $this->getJson('/api/courses/student-courses')
+        ->assertOk()
+        ->assertJsonPath('data.0.has_pending_request', false);
+
+    // Терминальная заявка больше не считается находящейся в рассмотрении.
+    DB::table('requested_actions')->where('id', $actionId)->update(['status' => 'rejected']);
+
+    Sanctum::actingAs($student);
+    $this->getJson('/api/courses/student-courses')
+        ->assertOk()
+        ->assertJsonPath('data.0.has_pending_request', false);
+});
+
+it('student-courses считает запись на экземпляр плана и на курс раздельно', function () {
+    $student = apiUserWithRole('student');
+    $teacherA = apiUserWithRole('teacher');
+    $teacherB = apiUserWithRole('teacher');
+
+    $courseId = studentCatalogCourse($teacherA, 'Общий курс');
+    $planA = studentCatalogPlan($teacherA, $courseId);
+    $planB = studentCatalogPlan($teacherB, $courseId);
+
+    studentCatalogEnroll($planA, $student->id);
+
+    Sanctum::actingAs($student);
+
+    $data = collect($this->getJson('/api/courses/student-courses')->assertOk()->json('data'))
+        ->keyBy('plane_schedule_id');
+
+    expect($data)->toHaveCount(2)
+        ->and($data[$planA]['is_enrolled'])->toBeTrue()
+        ->and($data[$planA]['was_enrolled'])->toBeTrue()
+        ->and($data[$planB]['is_enrolled'])->toBeFalse()
+        ->and($data[$planB]['was_enrolled'])->toBeTrue();
+
+    // Другой пользователь ни на один из экземпляров не записан.
+    Sanctum::actingAs(apiUserWithRole('student'));
+    $other = collect($this->getJson('/api/courses/student-courses')->assertOk()->json('data'));
+    expect($other)->toHaveCount(2)
+        ->and($other->every(fn (array $item): bool => $item['is_enrolled'] === false))
+        ->and($other->every(fn (array $item): bool => $item['was_enrolled'] === false));
+});
+
+it('student-courses показывает публичный каталог независимо от роли смотрящего', function () {
+    $author = apiUserWithRole('teacher');
+    $viewer = apiUserWithRole('teacher');
+
+    // Свой курс автора без публичного плана не попадает.
+    studentCatalogCourse($author, 'Свой курс');
+
+    $publicCourse = studentCatalogCourse($author, 'Публичный курс');
+    $planId = studentCatalogPlan($author, $publicCourse);
+
+    Sanctum::actingAs($viewer);
+
+    $response = $this->getJson('/api/courses/student-courses')->assertOk();
+    expect(array_column($response->json('data'), 'plane_schedule_id'))->toBe([$planId])
+        ->and(array_column($response->json('data'), 'title'))->toBe(['Публичный курс']);
+});
+
+it('student-courses ищет и пагинирует', function () {
+    $teacher = apiUserWithRole('teacher');
+    $student = apiUserWithRole('student');
+
+    $parentTax = studentCatalogTaxonomy('Программирование');
+    $childTax = studentCatalogTaxonomy('Python', $parentTax);
+
+    $python = studentCatalogCourse($teacher, 'Python для начинающих', 'Базовый курс', taxId: $childTax);
+    $algebra = studentCatalogCourse($teacher, 'Алгебра', 'Курс для 8 класса');
+    studentCatalogPlan($teacher, $python);
+    studentCatalogPlan($teacher, $algebra);
+
+    Sanctum::actingAs($student);
+
     $byTitle = $this->getJson('/api/courses/student-courses?search=python')->assertOk();
     expect(array_column($byTitle->json('data'), 'title'))->toBe(['Python для начинающих']);
 
-    // Тот же поиск в index даёт тот же результат.
-    expect($this->getJson('/api/courses?search=python')->json('data'))
-        ->toEqual($byTitle->json('data'));
+    $byDescription = $this->getJson('/api/courses/student-courses?search=БАЗОВЫЙ')->assertOk();
+    expect(array_column($byDescription->json('data'), 'title'))->toBe(['Python для начинающих']);
 
-    // Пагинация — simple, как у index: без total, с has_more_pages.
+    $byTax = $this->getJson("/api/courses/student-courses?tax_id={$parentTax}")->assertOk();
+    expect(array_column($byTax->json('data'), 'title'))->toBe(['Python для начинающих']);
+
     $page = $this->getJson('/api/courses/student-courses?per_page=1&page=1')->assertOk();
     expect($page->json('data'))->toHaveCount(1)
         ->and($page->json('meta.current_page'))->toBe(1)
@@ -888,7 +1034,10 @@ it('student-courses ищет и пагинирует как index', function () 
         ->and(array_keys($page->json('meta')))
         ->toBe(['current_page', 'per_page', 'has_more_pages', 'from', 'to']);
 
-    // Валидация — та же, что у index.
+    $lastPage = $this->getJson('/api/courses/student-courses?per_page=1&page=2')->assertOk();
+    expect($lastPage->json('data'))->toHaveCount(1)
+        ->and($lastPage->json('meta.has_more_pages'))->toBeFalse();
+
     $this->getJson('/api/courses/student-courses?per_page=101')
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['per_page']);
@@ -896,6 +1045,21 @@ it('student-courses ищет и пагинирует как index', function () 
 
 it('гость не имеет доступа к student-courses', function () {
     $this->getJson('/api/courses/student-courses')->assertUnauthorized();
+});
+
+// ---------------------------------------------------------------------
+// Старый контур назначений удалён
+// ---------------------------------------------------------------------
+
+it('старые эндпоинты назначения курса удалены', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    $studentId = apiUserWithRole('student')->id;
+
+    $this->getJson("/api/courses/{$id}/assignments")->assertNotFound();
+    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])->assertNotFound();
+    $this->deleteJson("/api/courses/{$id}/assignments/{$studentId}")->assertNotFound();
+    $this->postJson("/api/courses/{$id}/recalculate")->assertNotFound();
 });
 
 // ---------------------------------------------------------------------
@@ -916,44 +1080,4 @@ it('принимает региональный locale', function () {
     $this->postJson('/api/courses', coursePayload(['locale' => 'en-US']))
         ->assertCreated()
         ->assertJsonPath('locale', 'en-US');
-});
-
-// ---------------------------------------------------------------------
-// Пересчёт
-// ---------------------------------------------------------------------
-
-it('пересчёт по всем ученикам синхронный и возвращает 200 с числом', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-
-    foreach ([1, 2] as $_) {
-        $studentId = apiUserWithRole('student')->id;
-        $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
-            ->assertCreated();
-    }
-
-    $this->postJson("/api/courses/{$id}/recalculate")
-        ->assertOk()
-        ->assertJsonPath('processed', 2);
-});
-
-it('пересчёт по всем ученикам без назначений возвращает 0', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-
-    $this->postJson("/api/courses/{$id}/recalculate")
-        ->assertOk()
-        ->assertJsonPath('processed', 0);
-});
-
-it('пересчёт по ученику возвращает назначение', function () {
-    Sanctum::actingAs(apiUserWithRole('teacher'));
-    $id = $this->postJson('/api/courses', coursePayload())->json('id');
-    $studentId = apiUserWithRole('student')->id;
-    $this->postJson("/api/courses/{$id}/assignments", ['students' => [$studentId]])
-        ->assertCreated();
-
-    $this->postJson("/api/courses/{$id}/assignments/{$studentId}/recalculate")
-        ->assertOk()
-        ->assertJsonPath('student_id', $studentId);
 });

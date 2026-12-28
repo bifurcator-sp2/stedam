@@ -10,6 +10,7 @@ use App\Application\LearningDomains\Actions\EnsurePersonalDomainAction;
 use App\Application\LearningDomains\Actions\GetLearnDomainAction;
 use App\Application\LearningDomains\Actions\GetPersonalDomainAction;
 use App\Application\LearningDomains\Actions\GetTeacherGroupDomainAction;
+use App\Application\LearningDomains\Actions\GetUserDomainsAction;
 use App\Application\LearningDomains\Actions\ListGroupDomainsAction;
 use App\Application\LearningDomains\Actions\UpdateGroupDomainAction;
 use App\Application\LearningDomains\Ports\LearnDomainRepositoryInterface;
@@ -64,6 +65,42 @@ final class LearnDomainsController
         );
 
         return response()->json($this->paginatedResponse($result, $items));
+    }
+
+    /**
+     * GET /api/learn-domains/my — все домены текущего пользователя:
+     * personal, его group.teacher и домены активных записей на курсы.
+     */
+    public function my(
+        Request $request,
+        GetUserDomainsAction $action,
+    ): JsonResponse {
+        $domains = $action->execute($this->actor($request));
+
+        $serialize = static function (
+            LearnDomain $domain,
+            ?string $title = null,
+        ) use ($request): array {
+            $data = (new LearnDomainResource($domain))->resolve($request);
+
+            if ($title !== null) {
+                $data['title'] = $title;
+            }
+
+            return $data;
+        };
+
+        return response()->json([
+            'personal' => $serialize($domains->personal),
+            'teacher' => $domains->teacher === null
+                ? null
+                : $serialize($domains->teacher),
+            'enrolled' => array_map(
+                static fn (LearnDomain $domain): array
+                    => $serialize($domain, $domains->titleFor($domain)),
+                $domains->enrolled,
+            ),
+        ]);
     }
 
     /**

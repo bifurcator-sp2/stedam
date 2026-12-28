@@ -12,7 +12,7 @@ use App\Domain\Course\ValueObjects\CourseGrade;
  *
  * Вход — курс и уже собранные оценки уроков (0..1, null = не оценён).
  * Выход — оценка курса в [0..1]. Стратегия не ходит в БД: данные ей
- * готовит Application-слой (см. RecalculateCourseAction).
+ * готовит Application-слой (см. PlanProgressRecalculator).
  *
  * Альтернативы (среднее, среднее по темам, взвешенное) подключаются
  * через config('course.strategies.grade').

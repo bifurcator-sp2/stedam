@@ -167,7 +167,7 @@ final class Course
      *
      * В текстах уведомлений курс вставляется плейсхолдером `$course`, а не
      * названием: фронт сам рисует ссылку на курс по id. Пара к `User::token()`
-     * (`$user` → {id, name}) и к `CourseAssignment`-полям API.
+     * (`$user` → {id, name}) в payload уведомлений о записи в расписание.
      *
      * @return array{id: int|null, title: string}
      */

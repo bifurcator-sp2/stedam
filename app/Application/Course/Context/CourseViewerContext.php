@@ -192,14 +192,6 @@ final readonly class CourseViewerContext
     }
 
     /**
-     * Может ли смотрящий назначать курс ученикам.
-     */
-    public function canAssign(): bool
-    {
-        return $this->role->canAssign();
-    }
-
-    /**
      * Смотрит ли смотрящий на курс как ученик (верхняя страница курса —
      * с прохождением, а не с редактором).
      */

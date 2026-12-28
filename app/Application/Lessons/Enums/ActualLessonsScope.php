@@ -8,7 +8,8 @@ namespace App\Application\Lessons\Enums;
  * Срез списка «Актуальные уроки» (GET /lessons/actual?filter=...).
  *
  *   — Unassigned — уроки без learns текущего пользователя
- *     (сортировка: lessons.created_at DESC);
+ *     (сортировка: lessons.created_at DESC). В ответ /lessons/actual
+ *     такие уроки не попадают: там нужен learn с schedule_date;
  *   — Assigned   — learns текущего пользователя в статусе created
  *     (сортировка: learns.created_at DESC);
  *   — Continue   — learns текущего пользователя в статусе in_progress

@@ -16,7 +16,7 @@ use Illuminate\Notifications\Notification;
  * В `text` — токены `$user` (ученик) и `$lesson` (урок), а не готовые
  * подписи: фронт по ним рисует ссылки. Поэтому в payload есть расшифровки:
  *
- *   user     => {id, name}     — как в CourseAssignmentNotification;
+ *   user     => {id, name}     — как в остальных уведомлениях с токеном $user;
  *   lesson   => {id, title}    — Lesson::token();
  *   learn_id => learns.id      — конкретное прохождение (для /grade/{id}).
  *

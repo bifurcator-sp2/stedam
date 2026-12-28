@@ -60,14 +60,4 @@ class Course extends Model
     {
         return $this->hasMany(CourseTheme::class)->orderBy('order');
     }
-
-    /**
-     * @deprecated Legacy-связь: записи course_assignments игнорируются новой
-     *             подсистемой планирования (plane_schedules_users), см.
-     *             docs/scheduler.md §2.3.6.
-     */
-    public function assignments(): HasMany
-    {
-        return $this->hasMany(CourseAssignment::class);
-    }
 }

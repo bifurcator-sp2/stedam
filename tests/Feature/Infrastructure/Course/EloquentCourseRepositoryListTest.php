@@ -176,20 +176,47 @@ it('search ищет по названию и описанию без учёта 
         ->toBe([]);
 });
 
-it('listForStudent учитывает фильтры и отдаёт только назначенные', function () {
-    $student = repoUser('ученик');
-    $assigned = repoCourseIn('Назначенный', null);
-    repoCourseIn('Неназначенный', null);
+function repoEnroll(User $student, CourseModel $course): void
+{
+    $domainId = DB::table('learn_domains')
+        ->where('user_id', $student->id)
+        ->where('type', 'personal')
+        ->value('id');
 
-    DB::table('course_assignments')->insert([
-        'course_id' => $assigned->id,
-        'student_id' => $student->id,
-        'assigned_by' => $student->id,
+    if ($domainId === null) {
+        throw new RuntimeException('Personal domain must be created with the user');
+    }
+
+    $planId = DB::table('plane_schedules')->insertGetId([
+        'user_id' => $student->id,
+        'date_from' => now(),
+        'duration' => 1,
+        'date_to' => now()->addHour(),
+        'object' => 'course',
+        'object_id' => $course->id,
+        'learn_domain_id' => $domainId,
+        'rules' => json_encode([]),
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    DB::table('plane_schedules_users')->insert([
+        'plane_schedule_id' => $planId,
+        'user_id' => $student->id,
+        'scheduler_id' => $student->id,
         'completion' => 0,
         'grade' => 0,
         'created_at' => now(),
         'updated_at' => now(),
     ]);
+}
+
+it('listForStudent учитывает фильтры и отдаёт только курсы из активных планов', function () {
+    $student = repoUser('ученик');
+    $assigned = repoCourseIn('Назначенный', null);
+    repoCourseIn('Неназначенный', null);
+
+    repoEnroll($student, $assigned);
 
     $titles = repoTitles(...);
 

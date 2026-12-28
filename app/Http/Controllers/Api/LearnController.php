@@ -95,6 +95,7 @@ class LearnController
 
     /**
      * Актуальные уроки: опубликованные, без учёта автора и таксономии.
+     * Только уроки, для которых у текущего ученика есть learn с schedule_date.
      *
      * GET /lessons/actual?search=<...>&filter=<unassigned|assigned|continue|grades>&page=1&per_page=20
      *

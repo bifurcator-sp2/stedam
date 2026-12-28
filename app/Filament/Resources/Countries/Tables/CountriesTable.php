@@ -43,6 +43,12 @@ class CountriesTable
                     ->label('Код')
                     ->toggleable(),
 
+                TextColumn::make('city_provider')
+                    ->label('Провайдер городов')
+                    ->badge()
+                    ->placeholder('—')
+                    ->toggleable(),
+
                 IconColumn::make('is_active')
                     ->label('Активна')
                     ->boolean(),

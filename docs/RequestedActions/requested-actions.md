@@ -1282,3 +1282,54 @@ Event::listen(ActionError::class,    SendErrorNotifications::class);
 - Регистрация в `AppServiceProvider`: binding на интерфейс указывает на декоратор, базовый `EloquentNotificationsQuery` передаётся в конструктор декоратора.
 - API-контракт `GET /api/notifications` не меняется; добавляется ключ `data.recipient_role`.
 - Тест `tests/Feature/Api/NotificationsListTest.php` не пишется/не меняется (feature-тесты не пишутся по договорённости заказчика).
+
+## 3.15. Действие TeacherInviteStudent — ГОТОВО
+
+Реализован второй тип действия по запросу: **учитель приглашает пользователя с ролью `student` стать его учеником**.
+
+- **Handler:** `App\Domain\RequestedActions\Handlers\RequestedActionTeacherInviteStudent`, alias `TeacherInviteStudent`; зарегистрирован в `config/requested_actions.php` (карта `handlers`).
+- **Стороны:** инициатор — пользователь с ролью `teacher` (`requested_actions.user_id`), приёмщик — пользователь с ролью `student` (`payload.consumers = [student_id]`).
+- **Аргументы:** `student_id` (int > 0); инициатор `user_id` подставляется Application-слоем из `auth()`.
+- **Payload:** `teacher_id`, `student_id`, `consumers = [student_id]`. Кворум — 1-of-1: ответ приглашённого ученика сразу закрывает запрос (ACCEPTED/DECLINED).
+- **Проверки при создании:** только преподаватель может открыть/создать приглашение; приглашаемый должен существовать и иметь роль `student`; запрещено приглашать самого себя; уже существующий ученик → 409 `ALREADY_TEACHER_OF_STUDENT`; уже есть активное приглашение → 409 `REQUESTED_ACTION_ALREADY_EXISTS`. Повторный POST с тем же payload идемпотентен.
+- **handle(): создаёт `UserRelation(parent_user_id = teacher, child_user_id = student, relation = 'teacher')`** с той же идемпотентностью по `created_at`, что и `StudentToTeacher`. Несуществующий преподаватель → `TeacherDeletedException`, несуществующий ученик → `StudentDeletedException` (fatal).
+- **Уведомления:** `request` → приглашённому ученику; `approved`/`rejected` → преподавателю-инициатору; `done` — обеим сторонам (тексты зависят от `recipient_role`); `error` — обеим сторонам. Канал — `database`; payload содержит `recipient_role`, `user` и `approve_url`.
+- **HTTP/ошибки:** добавлено исключение `AlreadyTeacherOfStudentException` → 409 `ALREADY_TEACHER_OF_STUDENT` с `user: {id, name}`; `StudentDeletedException` — fatal-ошибка выполнения. Локализованное название типа добавлено в `lang/ru/notifications.php` и `lang/en/notifications.php`.
+- **Тесты:** `tests/Feature/RequestedActions/TeacherInviteStudentTest.php` — 13 сценариев (форма, роли, создание, идемпотентность, запреты, принятие/отклонение, handle → UserRelation, 403 не-приёмщику, уведомления). Прогон RequestedActions-скоупа: 65 тестов пройдено; `NotificationsListTest`: 14 тестов пройдено.
+
+## 3.16. Действие StudentToPlaneSchedule — ГОТОВО
+
+Ученик просит преподавателя записать его на конкретный экземпляр курса в расписании (`plane_schedules.id`).
+
+- **Handler:** `App\Domain\RequestedActions\Handlers\RequestedActionStudentToPlaneSchedule`, alias `StudentToPlaneSchedule`; зарегистрирован в `config/requested_actions.php`.
+- **Стороны:** инициатор — ученик (любой авторизованный пользователь, `requested_actions.user_id`), приёмщик — преподаватель из `plane_schedules.teacher_id` (фолбэк — создатель плана `user_id`), `payload.consumers = [teacher_id]`. Кворум — 1-of-1.
+- **Аргументы:** `plane_schedule_id` (int > 0); `teacher_id`, `student_id` и `course_id` клиент не передаёт — handler определяет их по плану.
+- **Payload:** `student_id`, `teacher_id`, `plane_schedule_id`, `course_id`, `consumers = [teacher_id]`.
+- **Когда можно создать:** план существует, не удалён, object = course, находится в публичном `group.teacher`-домене; преподаватель плана существует; запрос не от самого преподавателя; нет другой активной заявки этого типа на тот же `plane_schedule_id`. План в personal/другом домене или отсутствующий план → `422 REQUESTED_ACTION_INVALID`; повторная активная заявка → `409 REQUESTED_ACTION_ALREADY_EXISTS`. Повторный POST с тем же payload идемпотентен.
+- **handle():**
+  - записывает ученика на этот план через `StudentEnrollmentService` (создаёт `plane_schedules_users`, материализует scheduled learns, отправляет штатное `StudentEnrolled`-уведомление, если запись новая);
+  - если у ученика ещё нет связи «преподаватель → ученик» (`user_relations`, `relation = 'teacher'`) — создаёт её. Это не дублирует `StudentToTeacher`: существующая связь является нормальной ситуацией;
+  - уведомления: `request` — преподавателю; `approved`/`rejected` — ученику; `done` — обеим сторонам. Если связь создана этим запросом, done-тексты совпадают со `StudentToTeacher`: ученику «Теперь вы ученик $user.», преподавателю «$user стал вашим учеником.». Если ученик уже учился у преподавателя — done-тексты только о записи на курс («Преподаватель $user записал вас на курс.» / «$user записан на курс.»). Дополнительно `StudentEnrollmentService` отправляет `ScheduleNotification` (`type = StudentEnrolled`) ученику;
+  - `error` — обеим сторонам. Канал — `database`.
+- **Название типа:** `lang/ru/notifications.php` — «Запись на курс в расписании», `lang/en/notifications.php` — «Enrollment to a scheduled course».
+- **Исправление идемпотентности:** каноническая сортировка ключей payload в `CreateRequestedActionAction::payloadHash()` приведена к порядку PostgreSQL jsonb (длина ключа, затем побайтово), иначе payload с `plane_schedule_id` / `course_id` не находился после INSERT.
+- **Признак в каталоге:** элемент `GET /api/courses/student-courses` отдаёт `has_pending_request` — `true`, если у текущего пользователя есть активная заявка `StudentToPlaneSchedule` на этот `plane_schedule_id` (`created`/`pending`/`approved`); терминальные `rejected`/`done`/`error` дают `false`.
+- **Тесты:** `tests/Feature/RequestedActions/StudentToPlaneScheduleTest.php` — форма, создание/идемпотентность, запреты, одобрение+handle → запись на план и UserRelation, уведомления, уже-ученик-сценарий, отклонение.
+
+### Для фронтенда: запрос записи из списка `/api/courses/student-courses`
+
+1. В карточке экземпляра курса взять `plane_schedule_id` (совпадает с `id` элемента `data[]`). Поле `has_pending_request` элемента списка показывает, что заявка уже отправлена и ещё не закрыта — в этом случае кнопку записи не показывать/блокировать.
+2. При нажатии «Записаться» показать подтверждение:
+   `GET /api/request-action/form?action=StudentToPlaneSchedule&plane_schedule_id={plane_schedule_id}`.
+   В ответе `text.value` содержит токен `$user` — подставить ссылку на преподавателя из `user: {id, name}`.
+3. После подтверждения отправить:
+   ```
+   POST /api/request-action/request
+   Content-Type: application/json
+
+   { "action": "StudentToPlaneSchedule", "plane_schedule_id": 10, "approve": true }
+   ```
+   Успех — `201 { id, handler: "StudentToPlaneSchedule", status: "created" }`. Повторный запрос идемпотентен. `approve: false` → `422 USER_REQUEST_DECLINED` (агрегат не создаётся).
+4. Если `plane_schedule_id` уже имеет активную заявку пользователя, `GET /api/request-action/form` вернёт `409 REQUESTED_ACTION_ALREADY_EXISTS` — показать сообщение и не предлагать повторную отправку.
+5. Преподаватель одобряет заявку через существующий экран: `GET /api/approve-action/form?action=StudentToPlaneSchedule&id={id}`, затем `POST /api/approve-action/approve` с `{ "action": "StudentToPlaneSchedule", "id": {id}, "approve": true }`.
+

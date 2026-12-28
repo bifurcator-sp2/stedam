@@ -28,10 +28,7 @@ use App\Domain\Community\ValueObjects\UserSummary;
  *
  *   — roles[]  — роли, которыми человек должен обладать одновременно;
  *   — search   — число → поиск по users.id; строка от 3 символов →
- *                полное совпадение по email, вхождения по ФИО;
- *   — assign_for_course_id — положительное целое: из выдачи убираются
- *                пользователи, уже назначенные на этот курс. Невалидное
- *                значение (не int, ≤ 0) игнорируется.
+ *                полное совпадение по email, вхождения по ФИО.
  *
  * Неизвестное значение relation или отсутствие у текущего пользователя
  * роли участия — пустой результат: запрос просит то, чего нет.
@@ -79,25 +76,7 @@ final readonly class ListCommunityUsersAction
             searchById: $searchById,
             relation: self::buildView($input['relation'] ?? null),
             roleNames: self::buildRoles($input['roles'] ?? null),
-            assignForCourseId: self::buildCourseId($input['assign_for_course_id'] ?? null),
         );
-    }
-
-    /**
-     * assign_for_course_id: только валидный int > 0 включает фильтр.
-     * Всё остальное (null, строка «abc», 0, отрицательные) — фильтра нет.
-     */
-    private static function buildCourseId(mixed $raw): ?int
-    {
-        if (is_string($raw) && filter_var($raw, FILTER_VALIDATE_INT) !== false) {
-            $raw = (int) $raw;
-        }
-
-        if (! is_int($raw) || $raw <= 0) {
-            return null;
-        }
-
-        return $raw;
     }
 
     /**

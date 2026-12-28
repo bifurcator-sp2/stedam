@@ -7,6 +7,16 @@
 Базовый префикс: `/api`. Аутентификация: `auth:sanctum` (cookie-сессия или
 Bearer-токен), все маршруты ниже требуют авторизации, кроме явно помеченных.
 
+> **Актуализация 2026-12-28:** контур `CourseAssignment` удалён. Маршруты
+> `/api/courses/{id}/assignments*` и `/api/courses/{id}/recalculate*` больше не
+> существуют. Запись учеников и прогресс — через планы расписания
+> (`docs/scheduler-api-spec.md` §2–§3); `/api/courses` для ученика/родителя
+> определяет доступ по активным `plane_schedules_users`. `/api/courses/student-courses`
+> — каталог экземпляров опубликованных курсов из расписаний публичных
+> (`group.teacher`) доменов преподавателей, см. §2.1.1.
+> Разделы §1.3, §2.8 и §2.9 настоящего документа сохранены как исторический
+> контекст и не являются действующим контрактом.
+
 ---
 
 ## 0. Общие соглашения
@@ -335,6 +345,126 @@ Query:
 `meta` — тот же формат, что у `GET /api/lessons` (§0.2): `total` и
 `last_page` не отдаются, листание — по `has_more_pages`. Пагинация
 выполняется в БД (`simplePaginate`), состав курса в листинге не загружается.
+
+---
+
+### 2.1.1. Каталог курсов из расписаний публичных доменов
+
+```
+GET /api/courses/student-courses
+```
+
+Права: любой авторизованный пользователь. Роль не ограничивает выборку: в
+ней всегда только публичный каталог, а не «свои» курсы пользователя.
+
+В выборку попадают **опубликованные** курсы, для которых существует
+неудалённая запись `plane_schedules` с `object = 'course'`,
+`object_id = courses.id` в `group.teacher`-домене, причём `date_to` плана
+ещё не наступил относительно текущего момента (сравнение выполняется с
+учётом часового пояса домена плана: `learn_domains.timezone`). Один курс
+может идти несколькими планами (в разных доменах или с разными датами) —
+каждый план даёт отдельную строку ответа. Планы личных доменов, других
+типов доменов, удалённые планы/курсы и завершённые планы не попадают.
+
+Query-параметры — как у `GET /api/courses` (§2.1): `tax_id` (узел
+таксономии с потомками, фильтр по `courses.tax_id`), `search` (подстрока
+без учёта регистра по названию/описанию курса), `page`, `per_page`
+(1..100, по умолчанию 20). Ответ — `data` + `meta` в формате §0.2.
+
+Элемент `data` — экземпляр курса в плане (`CoursePlanItem`):
+
+```json
+{
+  "id": 10,
+  "plane_schedule_id": 10,
+  "course_id": 42,
+  "title": "Основы Python",
+  "description": "Курс для 8 класса",
+  "date_from": "2026-12-18T08:00:00+00:00",
+  "teacher_id": 5,
+  "teacher": {
+    "id": 5,
+    "full_name": "Бурова Ева Изабелловна",
+    "city": "Пекин"
+  },
+  "lessons_count": 7,
+  "weight": 2.5,
+  "tax_id": 31,
+  "breadcrumbs": [
+    { "id": 1, "title": "Математика" },
+    { "id": 31, "title": "Алгебра" }
+  ],
+  "is_enrolled": false,
+  "was_enrolled": true,
+  "has_pending_request": false
+}
+```
+
+| Поле | Тип | Смысл |
+|------|-----|-------|
+| `id`, `plane_schedule_id` | int | id экземпляра плана (`plane_schedules.id`) |
+| `course_id` | int | id курса (`courses.id`) |
+| `title` | string | название курса |
+| `description` | string | описание курса |
+| `date_from` | string | дата/время начала плана (ISO-8601, UTC) |
+| `teacher_id` | int \| null | `plane_schedules.teacher_id` |
+| `teacher` | object \| null | преподаватель: `id`, `full_name` (ФИО из `user_data`, фолбэк — `users.name`), `city` (город из `user_data.city`); `null`, если `teacher_id` не задан |
+| `lessons_count` | int | количество уроков курса |
+| `weight` | float \| null | вес узла таксономии курса (`taxonomies.weight`), `null` — курс без таксономии |
+| `tax_id` | int \| null | узел таксономии курса |
+| `breadcrumbs` | array | путь таксономии от корня к `tax_id`: элементы `{id, title}`; пустой массив, если таксономии нет |
+| `is_enrolled` | bool | текущий пользователь записан на этот экземпляр плана (активная запись `plane_schedules_users`) |
+| `was_enrolled` | bool | у пользователя когда-либо была запись на этот курс по `course_id` (любой `plane_schedules_users` для `plane_schedules` с `object='course'` и `object_id=course_id`, включая исторические/удалённые) |
+| `has_pending_request` | bool | у пользователя есть активная заявка `StudentToPlaneSchedule` именно на этот `plane_schedule_id` (статус `created`/`pending`/`approved`); `false` для `rejected`/`done`/`error` |
+
+Порядок — по `plane_schedules.updated_at DESC, plane_schedules.id DESC`.
+Если записей нет — `data: []`, `meta.has_more_pages: false`,
+`from`/`to`: `null`. Ошибки валидации query — `422`.
+
+#### Запрос на запись на экземпляр плана (для фронтенда)
+
+Из карточки списка берётся `plane_schedule_id`. Действие —
+RequestedAction `StudentToPlaneSchedule` (см. `docs/RequestedActions/requested-actions.md`
+§3.16): ученик просит преподавателя записать его на этот экземпляр плана.
+Перед показом кнопки записи проверяйте `has_pending_request` элемента списка:
+если он `true`, заявка на этот план уже отправлена и ещё не закрыта — повторно
+её не отправлять.
+
+**1. Форма подтверждения (GET):**
+
+```
+GET /api/request-action/form?action=StudentToPlaneSchedule&plane_schedule_id=10
+```
+
+Ответ — стандартная форма RequestedAction: `{ title: {type, value}, text: {type, value}, approve: {type, value}, user: {id, name} }`.
+В `text` токен `$user` подставляется преподавателем из `user`.
+
+**2. Отправка запроса (POST):**
+
+```
+POST /api/request-action/request
+Content-Type: application/json
+
+{
+  "action": "StudentToPlaneSchedule",
+  "plane_schedule_id": 10,
+  "approve": true
+}
+```
+
+`plane_schedule_id` — значение `plane_schedule_id` (оно же `id`) элемента
+`data[]` из `GET /api/courses/student-courses`. Инициатор берётся из
+`auth()`; `teacher_id`, `student_id` и `course_id` клиент не передаёт —
+handler определяет их по плану.
+
+Успех — `201 { "id": 123, "handler": "StudentToPlaneSchedule", "status": "created" }`.
+Повторный POST с тем же payload идемпотентен и возвращает тот же активный
+агрегат. Если пользователь отказался (`approve: false` или ключа нет) —
+`422 USER_REQUEST_DECLINED`. Если запрос уже есть — форма `GET` вернёт `409
+REQUESTED_ACTION_ALREADY_EXISTS`. После одобрения преподавателем ученик
+записывается на план (`plane_schedules_users` + learns) и получает штатное
+уведомление о записи на курс; если он ещё не ученик этого преподавателя —
+также создаётся связь `teacher → student`.
 
 ---
 

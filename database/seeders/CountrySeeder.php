@@ -25,6 +25,16 @@ class CountrySeeder extends Seeder
             ['iso2' => 'TR', 'iso3' => 'TUR', 'phone_code' => '+90', 'ru' => 'Турция',         'en' => 'Turkey'],
             ['iso2' => 'IN', 'iso3' => 'IND', 'phone_code' => '+91', 'ru' => 'Индия',          'en' => 'India'],
             ['iso2' => 'BR', 'iso3' => 'BRA', 'phone_code' => '+55', 'ru' => 'Бразилия',       'en' => 'Brazil'],
+
+            // СНГ и соседние страны (поиск городов — GeoNames, кроме РФ).
+            ['iso2' => 'AM', 'iso3' => 'ARM', 'phone_code' => '+374', 'ru' => 'Армения',       'en' => 'Armenia'],
+            ['iso2' => 'AZ', 'iso3' => 'AZE', 'phone_code' => '+994', 'ru' => 'Азербайджан',   'en' => 'Azerbaijan'],
+            ['iso2' => 'GE', 'iso3' => 'GEO', 'phone_code' => '+995', 'ru' => 'Грузия',        'en' => 'Georgia'],
+            ['iso2' => 'KG', 'iso3' => 'KGZ', 'phone_code' => '+996', 'ru' => 'Киргизия',      'en' => 'Kyrgyzstan'],
+            ['iso2' => 'MD', 'iso3' => 'MDA', 'phone_code' => '+373', 'ru' => 'Молдова',       'en' => 'Moldova'],
+            ['iso2' => 'TJ', 'iso3' => 'TJK', 'phone_code' => '+992', 'ru' => 'Таджикистан',   'en' => 'Tajikistan'],
+            ['iso2' => 'TM', 'iso3' => 'TKM', 'phone_code' => '+993', 'ru' => 'Туркменистан',  'en' => 'Turkmenistan'],
+            ['iso2' => 'UZ', 'iso3' => 'UZB', 'phone_code' => '+998', 'ru' => 'Узбекистан',    'en' => 'Uzbekistan'],
         ];
 
         foreach ($countries as $data) {
@@ -33,6 +43,7 @@ class CountrySeeder extends Seeder
                 [
                     'iso3' => $data['iso3'],
                     'phone_code' => $data['phone_code'],
+                    'city_provider' => $data['iso2'] === 'RU' ? 'fias' : 'geonames',
                     'is_active' => true,
                 ]
             );

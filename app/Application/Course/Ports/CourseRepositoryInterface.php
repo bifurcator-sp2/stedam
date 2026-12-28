@@ -72,7 +72,8 @@ interface CourseRepositoryInterface
     ): Paginator;
 
     /**
-     * Курсы, назначенные ученику. Пагинация и фильтры — как у listForOwner().
+     * Курсы, на которые ученик записан через планы расписания
+     * (plane_schedules_users). Пагинация и фильтры — как у listForOwner().
      *
      * @return Paginator
      */
@@ -83,6 +84,12 @@ interface CourseRepositoryInterface
         int $page = 1,
         int $perPage = 20,
     ): Paginator;
+
+    /**
+     * Записан ли ученик на активный план этого курса (активные запись и
+     * план, object = course). Используется для видимости курса student/parent.
+     */
+    public function isAssignedToStudent(CourseId $courseId, UserId $studentId): bool;
 
     /**
      * Пороги типов уроков из справочника lesson_types:

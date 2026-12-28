@@ -18,6 +18,8 @@ class PlaneScheduleUser extends Model
 {
     use SoftDeletes, UsesTimestamptz;
 
+    protected $table = 'plane_schedules_users';
+
     protected $fillable = [
         'plane_schedule_id',
         'user_id',

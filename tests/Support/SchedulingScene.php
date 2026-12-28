@@ -40,6 +40,7 @@ use App\Domain\Scheduling\Services\CoursePlanner;
 use App\Domain\Scheduling\Services\ScheduleConflictDetector;
 use App\Domain\Scheduling\Services\SchedulePlanner;
 use App\Domain\Scheduling\Services\WorkingCalendar;
+use App\Infrastructure\Scheduling\Notifications\EloquentStudentEnrollmentNotifier;
 use DateTimeImmutable;
 use DateTimeZone;
 use Tests\Support\Fakes\FakeCourseCatalog;
@@ -50,6 +51,7 @@ use Tests\Support\Fakes\FakeLessonRepository;
 use Tests\Support\Fakes\FakeLessonWeightPort;
 use Tests\Support\Fakes\FakeScheduleNotificationPort;
 use Tests\Support\Fakes\FakeTransactionManager;
+use Tests\Support\Fakes\FakeUserDirectory;
 use Tests\Support\Fakes\InMemoryLearnDomainRepository;
 use Tests\Support\Fakes\InMemoryPlaneScheduleRepository;
 use Tests\Support\Fakes\InMemoryPlaneScheduleUserRepository;
@@ -80,6 +82,10 @@ final class SchedulingScene
     public FakeLessonWeightPort $lessonWeights;
 
     public FakeScheduleNotificationPort $notifications;
+
+    public FakeUserDirectory $users;
+
+    public EloquentStudentEnrollmentNotifier $enrollmentNotifications;
 
     public FrozenClock $clock;
 
@@ -122,6 +128,12 @@ final class SchedulingScene
         $this->lessons = new FakeLessonRepository();
         $this->lessonWeights = new FakeLessonWeightPort();
         $this->notifications = new FakeScheduleNotificationPort();
+        $this->users = new FakeUserDirectory();
+        $this->enrollmentNotifications = new EloquentStudentEnrollmentNotifier(
+            $this->catalog,
+            $this->notifications,
+            $this->users,
+        );
         $this->clock = new FrozenClock(new DateTimeImmutable('2026-12-17 10:00:00 UTC'));
 
         $this->calendar = WorkingCalendar::default();
@@ -186,6 +198,7 @@ final class SchedulingScene
             $this->learns,
             $this->calculator,
             $this->domains,
+            $this->enrollmentNotifications,
             $this->clock,
         );
     }

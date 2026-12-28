@@ -179,6 +179,11 @@ final class InMemoryCourseRepository implements CourseRepositoryInterface
         $this->assignedStudentIds[$courseId->value][$studentId->value] = true;
     }
 
+    public function isAssignedToStudent(CourseId $courseId, UserId $studentId): bool
+    {
+        return $this->assignedStudentIds[$courseId->value][$studentId->value] ?? false;
+    }
+
     /**
      * Таксономия с потомками: в фейке дерева нет, поэтому совпадение только
      * по самому узлу. Дерево проверяется в тестах Eloquent-репозитория.

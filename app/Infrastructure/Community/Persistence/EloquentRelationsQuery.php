@@ -10,7 +10,6 @@ use App\Application\Shared\Pagination\PaginatedResult;
 use App\Domain\Community\ValueObjects\RelationView;
 use App\Domain\Community\ValueObjects\UserSummary;
 use App\Infrastructure\Persistence\Queries\ActiveUserRelation;
-use App\Models\CourseAssignment;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -114,13 +113,6 @@ final readonly class EloquentRelationsQuery implements RelationsQueryInterface
         // Человек должен обладать ВСЕМИ указанными ролями.
         foreach ($filter->roleNames as $roleName) {
             $query->whereHas('roles', fn ($q) => $q->where('name', $roleName));
-        }
-
-        // Уже назначенные на курс исключаются (выбор учеников к назначению).
-        if ($filter->assignForCourseId !== null) {
-            $query->whereNotIn('users.id', CourseAssignment::query()
-                ->where('course_id', $filter->assignForCourseId)
-                ->select('student_id'));
         }
 
         $rows = $query->orderByDesc('users.id')->forPage($page, $perPage + 1)->get();

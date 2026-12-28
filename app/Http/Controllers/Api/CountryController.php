@@ -47,6 +47,7 @@ class CountryController extends Controller
                 'iso2' => $country->iso2,
                 'iso3' => $country->iso3,
                 'phone_code' => $country->phone_code,
+                'city_provider' => $country->city_provider,
                 'name' => $country->name, // аксессор — текущая локаль с фолбэком
                 'is_active' => $country->is_active,
             ])
@@ -68,6 +69,7 @@ class CountryController extends Controller
             'iso2' => $country->iso2,
             'iso3' => $country->iso3,
             'phone_code' => $country->phone_code,
+            'city_provider' => $country->city_provider,
             'is_active' => $country->is_active,
             'name' => $country->name,
             'translations' => $country->translations->map(fn ($t) => [

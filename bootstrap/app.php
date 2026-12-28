@@ -42,6 +42,7 @@ use App\Domain\Scheduling\Exceptions\ScheduleSlotNotFound;
 use App\Application\Scheduling\Exceptions\LessonNotAvailable;
 use App\Domain\RequestedActions\Exceptions\AlreadyVotedException;
 use App\Domain\RequestedActions\Exceptions\AlreadyStudentOfTeacherException;
+use App\Domain\RequestedActions\Exceptions\AlreadyTeacherOfStudentException;
 use App\Domain\RequestedActions\Exceptions\ConcurrentModificationException;
 use App\Domain\RequestedActions\Exceptions\NotAConsumerException;
 use App\Domain\RequestedActions\Exceptions\RequestedActionAlreadyClosedException;
@@ -232,6 +233,8 @@ return Application::configure(basePath: dirname(__DIR__))
             ConcurrentModificationException::class => [409, 'CONCURRENT_MODIFICATION'],
             // 409 — форма запроса не нужна: уже ученик этого преподавателя
             AlreadyStudentOfTeacherException::class => [409, 'ALREADY_STUDENT_OF_TEACHER'],
+            // 409 — приглашение не нужно: пользователь уже ученик
+            AlreadyTeacherOfStudentException::class => [409, 'ALREADY_TEACHER_OF_STUDENT'],
             // 409 — уже есть активная заявка этого типа
             RequestedActionAlreadyExistsException::class => [409, 'REQUESTED_ACTION_ALREADY_EXISTS'],
             // 422 — доменные ошибки валидации ввода
@@ -258,6 +261,11 @@ return Application::configure(basePath: dirname(__DIR__))
                 // подставляет его ссылкой и рисует по нему кнопки действий.
                 if ($e instanceof RequestedActionAlreadyExistsException) {
                     $payload['user'] = ['id' => $e->userId, 'name' => $e->userName];
+                }
+
+                // 409 «пользователь уже ученик» несёт данные ученика для фронта.
+                if ($e instanceof AlreadyTeacherOfStudentException) {
+                    $payload['user'] = ['id' => $e->studentId, 'name' => $e->studentName];
                 }
 
                 return response()->json($payload, $status);

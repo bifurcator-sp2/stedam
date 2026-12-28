@@ -7,9 +7,11 @@ namespace App\Providers;
 use App\Application\LearningDomains\Actions\EnsurePersonalDomainAction;
 use App\Application\LearningDomains\Ports\DomainAccessPortInterface;
 use App\Application\LearningDomains\Ports\LearnDomainRepositoryInterface;
+use App\Application\LearningDomains\Ports\UserProfilePortInterface;
 use App\Domain\LearningDomains\ValueObjects\UserId;
 use App\Infrastructure\LearningDomains\Persistence\EloquentDomainAccessPort;
 use App\Infrastructure\LearningDomains\Persistence\EloquentLearnDomainRepository;
+use App\Infrastructure\LearningDomains\Persistence\EloquentUserProfilePort;
 use App\Listeners\LearningDomains\EnsureTeacherGroupDomainOnRoleAssigned;
 use App\Models\User;
 use Illuminate\Support\Facades\Event;
@@ -30,6 +32,10 @@ final class LearningDomainsServiceProvider extends ServiceProvider
         $this->app->bind(
             DomainAccessPortInterface::class,
             EloquentDomainAccessPort::class,
+        );
+        $this->app->bind(
+            UserProfilePortInterface::class,
+            EloquentUserProfilePort::class,
         );
     }
 

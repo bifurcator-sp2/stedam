@@ -9,15 +9,15 @@ namespace App\Application\Course\Context;
  *
  * Матрица прав:
  *
- * | Роль          | Видит            | Редактирует      | Создаёт системный | Назначает |
- * |---------------|------------------|------------------|-------------------|-----------|
- * | Admin         | всё              | свои + системные | да                | да        |
- * | Methodologist | всё              | свои             | нет               | да        |
- * | Headteacher   | всё              | свои             | нет               | да        |
- * | Teacher       | свои + системные | свои             | нет               | да        |
- * | Student       | назначенные      | —                | нет               | —         |
- * | Parent        | детям            | —                | нет               | —         |
- * | Guest         | системные        | —                | нет               | —         |
+ * | Роль          | Видит            | Редактирует      | Создаёт системный |
+ * |---------------|------------------|------------------|-------------------|
+ * | Admin         | всё              | свои + системные | да                |
+ * | Methodologist | всё              | свои             | нет               |
+ * | Headteacher   | всё              | свои             | нет               |
+ * | Teacher       | свои + системные | свои             | нет               |
+ * | Student       | записанные       | —                | нет               |
+ * | Parent        | детям            | —                | нет               |
+ * | Guest         | системные        | —                | нет               |
  *
  * Ключевое: «вижу все курсы» ≠ «правлю все курсы». Редактирование всегда
  * идёт только по владению (см. CourseViewerContext::canEdit). У системных
@@ -82,16 +82,5 @@ enum CourseViewerRole: string
     public function canCreateSystemCourses(): bool
     {
         return $this === self::Admin;
-    }
-
-    public function canAssign(): bool
-    {
-        return match ($this) {
-            self::Admin,
-            self::Methodologist,
-            self::Headteacher,
-            self::Teacher => true,
-            default => false,
-        };
     }
 }

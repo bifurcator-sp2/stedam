@@ -53,6 +53,10 @@ class UserDataTable
                         default => 'gray',
                     }),
 
+                TextColumn::make('city_name')
+                    ->label('Город')
+                    ->placeholder('—'),
+
                 TextColumn::make('country.name')
                     ->label('Страна')
                     ->getStateUsing(fn ($record) => $record->country?->name)

@@ -17,6 +17,7 @@ class UserData extends Model
         'birth_year',
         'gender',
         'country_id',
+        'city',
         'direction',
         'settings',
     ];
@@ -25,6 +26,7 @@ class UserData extends Model
         'birth_year' => 'integer',
         'direction' => 'string',
         'settings'   => 'array',
+        'city'       => 'array',
     ];
 
     public function user(): BelongsTo
@@ -35,6 +37,27 @@ class UserData extends Model
     public function country(): BelongsTo
     {
         return $this->belongsTo(Country::class);
+    }
+
+    /**
+     * Название города для отображения (универсальная схема city.name).
+     *
+     * Строковый fallback оставлен для записей, сохранённых до перехода
+     * на JSON-схему.
+     */
+    public function getCityNameAttribute(): ?string
+    {
+        $city = $this->city;
+
+        if (is_string($city)) {
+            return $city !== '' ? $city : null;
+        }
+
+        if (is_array($city) && isset($city['name']) && is_string($city['name']) && $city['name'] !== '') {
+            return $city['name'];
+        }
+
+        return null;
     }
 
     /**

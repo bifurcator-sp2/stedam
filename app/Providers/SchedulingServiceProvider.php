@@ -11,6 +11,8 @@ use App\Application\Scheduling\Ports\LessonWeightPortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleUserRepositoryInterface;
 use App\Application\Scheduling\Ports\ScheduleNotificationPortInterface;
+use App\Application\Scheduling\Ports\StudentEnrollmentNotifierInterface;
+use App\Application\Scheduling\Ports\UserDirectoryPortInterface;
 use App\Application\Scheduling\Queries\GetScheduleSandboxPreviewQuery;
 use App\Application\Scheduling\Services\DomainScheduleCalculator;
 use App\Application\Scheduling\Support\HolidayNameResolver;
@@ -21,9 +23,11 @@ use App\Infrastructure\Scheduling\Adapters\EloquentCourseCatalogAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentLearnProgressAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentLearnScheduleAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentLessonWeightAdapter;
+use App\Infrastructure\Scheduling\Adapters\EloquentUserDirectoryAdapter;
 use App\Infrastructure\Scheduling\Persistence\EloquentPlaneScheduleRepository;
 use App\Infrastructure\Scheduling\Persistence\EloquentPlaneScheduleUserRepository;
 use App\Infrastructure\Scheduling\Notifications\EloquentScheduleNotificationPort;
+use App\Infrastructure\Scheduling\Notifications\EloquentStudentEnrollmentNotifier;
 use App\Domain\Learn\Events\LearnStatusChanged;
 use App\Listeners\Scheduling\RecalculatePlanProgressOnLearnGraded;
 use Illuminate\Support\Facades\Event;
@@ -63,6 +67,14 @@ final class SchedulingServiceProvider extends ServiceProvider
         $this->app->bind(
             ScheduleNotificationPortInterface::class,
             EloquentScheduleNotificationPort::class,
+        );
+        $this->app->bind(
+            StudentEnrollmentNotifierInterface::class,
+            EloquentStudentEnrollmentNotifier::class,
+        );
+        $this->app->bind(
+            UserDirectoryPortInterface::class,
+            EloquentUserDirectoryAdapter::class,
         );
 
         $this->app->singleton(WorkingCalendar::class, function (): WorkingCalendar {

@@ -114,6 +114,20 @@ final class EloquentLessonsQuery implements LessonsQueryInterface
 
         $query->orderByDesc($orderBy);
 
+        // «Актуальные уроки»: только уроки, для которых у пользователя есть
+        // learn с заполненным schedule_date. Ограничение действует всегда,
+        // в том числе без filter.
+        if ($filter->viewerId !== null) {
+            $viewerId = $filter->viewerId->value;
+
+            $query->whereExists(fn ($sub) => $sub
+                ->selectRaw('1')
+                ->from('learns')
+                ->whereColumn('learns.lesson_id', 'lessons.id')
+                ->where('learns.user_id', $viewerId)
+                ->whereNotNull('learns.schedule_date'));
+        }
+
         // Срез «актуальных уроков»: сужает выборку по learns пользователя
         // и переопределяет сортировку (она задаётся срезом).
         if ($filter->scope !== null && $filter->viewerId !== null) {

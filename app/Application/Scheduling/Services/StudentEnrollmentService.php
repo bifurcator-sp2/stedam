@@ -6,6 +6,7 @@ namespace App\Application\Scheduling\Services;
 
 use App\Application\Scheduling\Ports\LearnSchedulePortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleUserRepositoryInterface;
+use App\Application\Scheduling\Ports\StudentEnrollmentNotifierInterface;
 use App\Application\Shared\Clock;
 use App\Domain\Learn\ValueObjects\LessonId as LearnLessonId;
 use App\Domain\Learn\ValueObjects\UserId as LearnUserId;
@@ -30,6 +31,7 @@ final readonly class StudentEnrollmentService
         private LearnSchedulePortInterface $learns,
         private DomainScheduleCalculator $calculator,
         private LearnDomainRepositoryInterface $domains,
+        private StudentEnrollmentNotifierInterface $notifications,
         private Clock $clock,
     ) {}
 
@@ -51,6 +53,12 @@ final readonly class StudentEnrollmentService
         );
 
         $this->materializeLearns($plan, $studentId, $now);
+
+        // Уведомляем только о новой записи: повторный enroll идемпотентен и
+        // не должен порождать дубль сообщения.
+        if ($existing === null) {
+            $this->notifications->studentEnrolled($plan, $studentId, $schedulerId);
+        }
 
         return $enrollment;
     }

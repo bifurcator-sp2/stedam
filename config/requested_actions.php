@@ -1,7 +1,9 @@
 <?php
 
 declare(strict_types=1);
+use App\Domain\RequestedActions\Handlers\RequestedActionStudentToPlaneSchedule;
 use App\Domain\RequestedActions\Handlers\RequestedActionStudentToTeacher;
+use App\Domain\RequestedActions\Handlers\RequestedActionTeacherInviteStudent;
 
 /*
  * Конфигурация механизма «действий по запросу» (RequestedAction).
@@ -38,6 +40,8 @@ use App\Domain\RequestedActions\Handlers\RequestedActionStudentToTeacher;
 return [
     'handlers' => [
         'StudentToTeacher' => RequestedActionStudentToTeacher::class,
+        'TeacherInviteStudent' => RequestedActionTeacherInviteStudent::class,
+        'StudentToPlaneSchedule' => RequestedActionStudentToPlaneSchedule::class,
     ],
 
     'retention' => [

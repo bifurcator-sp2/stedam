@@ -11,7 +11,7 @@ class Country extends Model
 {
     use SoftDeletes, UsesTimestamptz;
 
-    protected $fillable = ['iso2', 'iso3', 'phone_code', 'is_active'];
+    protected $fillable = ['iso2', 'iso3', 'phone_code', 'city_provider', 'is_active'];
 
     protected $casts = [
         'is_active' => 'bool',

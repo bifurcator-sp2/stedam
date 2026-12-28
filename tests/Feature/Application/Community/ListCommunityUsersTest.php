@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Models\Course;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -286,42 +285,6 @@ it('filters users by roles without a relation', function () {
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $parent->id);
-});
-
-it('excludes users already assigned to the course when assign_for_course_id is set', function () {
-    $teacher = communityUserWithRole('teacher');
-    $assigned = communityUserWithRole('student');
-    $free = communityUserWithRole('student');
-    communityUserRelate($teacher, $assigned, 'teacher');
-    communityUserRelate($teacher, $free, 'teacher');
-
-    $course = Course::create([
-        'user_id' => $teacher->id,
-        'title' => 'Курс',
-        'description' => 'Описание',
-        'locale' => 'ru',
-        'threshold_multipler' => 1,
-    ]);
-
-    DB::table('course_assignments')->insert([
-        'course_id' => $course->id,
-        'student_id' => $assigned->id,
-        'assigned_by' => $teacher->id,
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-
-    $this->actingAs($teacher)
-        ->getJson('/api/users?relation=studentsOfTeacher&assign_for_course_id='.$course->id)
-        ->assertOk()
-        ->assertJsonCount(1, 'data')
-        ->assertJsonPath('data.0.id', $free->id);
-
-    // Невалидное значение — фильтр не применяется.
-    $this->actingAs($teacher)
-        ->getJson('/api/users?relation=studentsOfTeacher&assign_for_course_id=0')
-        ->assertOk()
-        ->assertJsonCount(2, 'data');
 });
 
 it('does not hide admins when roles are filtered explicitly', function () {

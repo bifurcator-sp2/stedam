@@ -215,7 +215,16 @@ final readonly class CreateRequestedActionAction
             return array_map(fn (mixed $item): mixed => $this->prepare($item), $value);
         }
 
-        ksort($value);
+        // PostgreSQL jsonb упорядочивает ключи объекта по длине, затем
+        // побайтово (не по обычному алфавиту): именно этот порядок попадает
+        // в generated-колонку payload_hash = md5(payload::text).
+        uksort($value, static function (string|int $a, string|int $b): int {
+            $a = (string) $a;
+            $b = (string) $b;
+            $length = strlen($a) <=> strlen($b);
+
+            return $length !== 0 ? $length : strcmp($a, $b);
+        });
 
         foreach ($value as $key => $item) {
             $value[$key] = $this->prepare($item);

@@ -3,12 +3,10 @@
 declare(strict_types=1);
 
 use App\Application\Course\Services\AdmissionChecker;
-use App\Application\Course\Services\CourseGradeRecalculator;
 use App\Application\Course\Strategies\AverageLessonGradesStrategy;
 use App\Application\Course\Strategies\LessonCountCompletionStrategy;
 use App\Application\Course\Strategies\SequentialAdmissionStrategy;
 use App\Domain\Course\Entities\Course;
-use App\Domain\Course\Entities\CourseAssignment;
 use App\Domain\Course\Entities\CourseLesson;
 use App\Domain\Course\Entities\CourseTheme;
 use App\Domain\Course\ValueObjects\CourseDescription;
@@ -127,83 +125,3 @@ describe('AdmissionChecker', function () {
     });
 });
 
-describe('CourseGradeRecalculator', function () {
-    it('считает grade и completion по данным порта Learn', function () {
-        $learn = new InMemoryLearnPort();
-        $student = new UserId(5);
-        $course = serviceCourse([10, 20, 30]);
-
-        $learn->setGrade($student, new LessonId(10), 1.0);
-        $learn->setGrade($student, new LessonId(20), 0.5);
-
-        $recalculator = new CourseGradeRecalculator(
-            $learn,
-            new AverageLessonGradesStrategy(),
-            new LessonCountCompletionStrategy(),
-        );
-
-        $assignment = $recalculator->recalculate(
-            $course,
-            CourseAssignment::create(
-                courseId: new CourseId(1),
-                studentId: $student,
-                assignedBy: new UserId(1),
-                now: new DateTimeImmutable('2025-01-01 12:00:00 UTC'),
-            ),
-        );
-
-        // Среднее по сданным: (1.0 + 0.5) / 2.
-        expect($assignment->grade()->value)->toBe(0.75)
-            // Пройдено 2 из 3.
-            ->and($assignment->completion()->value)->toBe(2 / 3);
-    });
-
-    it('даёт нули, когда ничего не сдано', function () {
-        $learn = new InMemoryLearnPort();
-        $course = serviceCourse([10, 20]);
-
-        $recalculator = new CourseGradeRecalculator(
-            $learn,
-            new AverageLessonGradesStrategy(),
-            new LessonCountCompletionStrategy(),
-        );
-
-        $assignment = $recalculator->recalculate(
-            $course,
-            CourseAssignment::create(
-                courseId: new CourseId(1),
-                studentId: new UserId(5),
-                assignedBy: new UserId(1),
-                now: new DateTimeImmutable('2025-01-01 12:00:00 UTC'),
-            ),
-        );
-
-        expect($assignment->grade()->value)->toBe(0.0)
-            ->and($assignment->completion()->value)->toBe(0.0);
-    });
-
-    it('не меняет идентичность назначения', function () {
-        $learn = new InMemoryLearnPort();
-        $course = serviceCourse([10]);
-        $learn->setGrade(new UserId(5), new LessonId(10), 1.0);
-
-        $recalculator = new CourseGradeRecalculator(
-            $learn,
-            new AverageLessonGradesStrategy(),
-            new LessonCountCompletionStrategy(),
-        );
-
-        $original = CourseAssignment::create(
-            courseId: new CourseId(1),
-            studentId: new UserId(5),
-            assignedBy: new UserId(1),
-            now: new DateTimeImmutable('2025-01-01 12:00:00 UTC'),
-        );
-
-        $updated = $recalculator->recalculate($course, $original);
-
-        expect($updated->courseId()->value)->toBe(1)
-            ->and($updated->studentId()->value)->toBe(5)
-            ->and($updated->createdAt())->toEqual($original->createdAt());
-    });
-});

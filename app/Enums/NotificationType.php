@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Enums;
 
-use App\Notifications\Courses\CourseAssignmentNotification;
 use App\Notifications\Learn\StudentDoneLearnNotification;
 use App\Notifications\Learn\StudentGradedLearnNotification;
 use App\Notifications\RequestedActions\RequestedActionNotification;
@@ -43,7 +42,6 @@ enum NotificationType: string
 {
     // FQCN уходит в value; короткое имя = имя кейса.
     case RequestedAction = RequestedActionNotification::class;
-    case CourseAssignment = CourseAssignmentNotification::class;
     case StudentDoneLearn = StudentDoneLearnNotification::class;
     case StudentGradedLearn = StudentGradedLearnNotification::class;
 

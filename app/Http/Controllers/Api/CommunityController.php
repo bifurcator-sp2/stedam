@@ -44,17 +44,13 @@ final readonly class CommunityController
     }
 
     /**
-     * GET /api/users?search=&roles[]=&relation=&assign_for_course_id=&page=&per_page=
+     * GET /api/users?search=&roles[]=&relation=&page=&per_page=
      *
      * Список пользователей. `relation` — функциональный взгляд относительно
      * текущего пользователя (RelationView): `?relation=studentsOfTeacher` —
      * мои ученики. roles[] требует наличия ВСЕХ перечисленных ролей и
      * комбинируется со связью: `?relation=studentsOfTeacher&roles[]=parent` —
      * мои ученики, которые при этом являются родителями.
-     *
-     * `assign_for_course_id` — валидный int > 0: из выдачи исключаются
-     * пользователи, уже назначенные на этот курс (выбор учеников к
-     * назначению). Невалидное значение игнорируется.
      */
     public function users(Request $request, ListCommunityUsersAction $action): JsonResponse
     {

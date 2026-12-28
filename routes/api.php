@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\BlockController;
 use App\Http\Controllers\Api\BlocksIndexController;
 use App\Http\Controllers\Api\BlockTypeController;
+use App\Http\Controllers\Api\CityController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\CountryController;
 use App\Http\Controllers\Api\CoursesController;
@@ -215,6 +216,17 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::get('/countries', [CountryController::class, 'index']);
 Route::get('/countries/{country}', [CountryController::class, 'show']);
 
+// --- Города (docs/city-resolution-api-spec.md) ------------------------------
+// Публичные справочные маршруты: провайдер выбирается по стране на бэке.
+Route::get('/cities/search', [CityController::class, 'search'])
+    ->middleware('throttle:60,1')
+    ->name('api.cities.search');
+
+Route::get('/cities/{provider}/{cityId}', [CityController::class, 'show'])
+    ->where('provider', '[a-z0-9_-]+')
+    ->middleware('throttle:60,1')
+    ->name('api.cities.show');
+
 /*
 |--------------------------------------------------------------------------
 | Impersonation («Смотреть как пользователь»)
@@ -257,6 +269,7 @@ Route::middleware('auth:sanctum')->prefix('learn-domains')->group(function () {
 
     Route::get('/', [$c, 'index'])->name('api.learn-domains.index');
     Route::post('/', [$c, 'store'])->name('api.learn-domains.store');
+    Route::get('/my', [$c, 'my'])->name('api.learn-domains.my');
     Route::get('/personal', [$c, 'personal'])->name('api.learn-domains.personal');
     Route::get('/personal/{userId}', [$c, 'personalForUser'])
         ->whereNumber('userId')
@@ -371,16 +384,6 @@ Route::middleware('auth:sanctum')->prefix('courses')->group(function () {
     Route::match(['put', 'patch'], '/{courseId}', [$c, 'update'])->whereNumber('courseId');
     Route::delete('/{courseId}', [$c, 'destroy'])->whereNumber('courseId');
 
-    // Назначения
-    Route::get('/{courseId}/assignments', [$c, 'assignments'])->whereNumber('courseId');
-    Route::post('/{courseId}/assignments', [$c, 'assign'])->whereNumber('courseId');
-    Route::delete('/{courseId}/assignments/{studentId}', [$c, 'unassign'])
-        ->whereNumber('courseId')->whereNumber('studentId');
-
-    // Пересчёт
-    Route::post('/{courseId}/assignments/{studentId}/recalculate', [$c, 'recalculate'])
-        ->whereNumber('courseId')->whereNumber('studentId');
-    Route::post('/{courseId}/recalculate', [$c, 'recalculateAll'])->whereNumber('courseId');
 });
 Route::middleware('auth:sanctum')->prefix('notifications')->group(function () {
     $c = NotificationsController::class;
