@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\CountryController;
 use App\Http\Controllers\Api\CoursesController;
 use App\Http\Controllers\Api\CycleOverridesController;
 use App\Http\Controllers\Api\DeviceAccessController;
+use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\ImpersonationController;
 use App\Http\Controllers\Api\LearnController;
 use App\Http\Controllers\Api\LearnDomainsController;
@@ -72,6 +73,12 @@ Route::get('/email/verify/{id}/{hash}', function (Request $request) {
 
 // Публичная проверка устройства (доступна без авторизации)
 Route::get('/devices/{deviceId}/check', [DeviceAccessController::class, 'check']);
+
+// --- Публичные HTML-документы (доступны без авторизации) ---
+// Путь строится из slug-ов от корня: /api/documents/legal/privacy.
+Route::get('/documents/{path?}', [DocumentController::class, 'show'])
+    ->where('path', '.*')
+    ->name('api.documents.show');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy']);
