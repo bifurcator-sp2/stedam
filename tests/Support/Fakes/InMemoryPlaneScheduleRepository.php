@@ -77,6 +77,21 @@ final class InMemoryPlaneScheduleRepository implements PlaneScheduleRepositoryIn
         );
     }
 
+    public function listUpdatedSince(DateTimeImmutable $since): array
+    {
+        $plans = array_values(array_filter(
+            $this->plans,
+            static fn (PlaneSchedule $plan): bool =>
+                $plan->updatedAt()->getTimestamp() > $since->getTimestamp(),
+        ));
+
+        usort($plans, static fn (PlaneSchedule $a, PlaneSchedule $b): int =>
+            $a->id()?->value <=> $b->id()?->value
+        );
+
+        return $plans;
+    }
+
     public function save(PlaneSchedule $plan): PlaneSchedule
     {
         $this->saveCalls++;

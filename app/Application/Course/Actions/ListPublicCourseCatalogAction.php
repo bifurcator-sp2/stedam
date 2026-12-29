@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Course\Actions;
 
+use App\Application\Course\DTOs\PublicCoursePlan;
 use App\Application\Course\Ports\PublicCourseCatalogInterface;
 use App\Domain\Course\ValueObjects\TaxonomyId;
 use App\Domain\Course\ValueObjects\UserId;
@@ -11,8 +12,9 @@ use Illuminate\Contracts\Pagination\Paginator;
 
 /**
  * Листинг student-courses: опубликованные курсы в действующих планах
- * публичных доменов преподавателей. Признаки записи вычисляются для
- * текущего пользователя-смотрящего.
+ * публичных доменов преподавателей и опубликованные платформенные курсы без
+ * действующего публичного плана. Признаки записи вычисляются для текущего
+ * пользователя-смотрящего.
  */
 final readonly class ListPublicCourseCatalogAction
 {
@@ -21,7 +23,7 @@ final readonly class ListPublicCourseCatalogAction
     ) {}
 
     /**
-     * @return Paginator<int, \App\Application\Course\DTOs\PublicCoursePlan>
+     * @return Paginator<int, PublicCoursePlan>
      */
     public function execute(
         UserId $viewerId,

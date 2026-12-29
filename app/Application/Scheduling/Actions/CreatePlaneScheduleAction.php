@@ -23,6 +23,7 @@ use App\Domain\Scheduling\Entities\PlaneSchedule;
 use App\Domain\Scheduling\Exceptions\InvalidPlan;
 use App\Domain\Scheduling\Exceptions\PlaneScheduleNotFound;
 use App\Domain\Scheduling\Exceptions\ScheduleAccessDenied;
+use App\Domain\Scheduling\ValueObjects\LocalDate;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
 use App\Domain\Scheduling\ValueObjects\PlaneScheduleDraft;
@@ -46,6 +47,7 @@ final readonly class CreatePlaneScheduleAction
         private DomainRescheduler $rescheduler,
         private StudentEnrollmentService $enrollments,
         private ScheduleConflictMonitor $conflicts,
+        private AnalyzeUserScheduleConflictsAction $conflictAnalysis,
         private TransactionManagerInterface $transaction,
         private Clock $clock,
     ) {}
@@ -67,7 +69,7 @@ final readonly class CreatePlaneScheduleAction
             throw InvalidPlan::unsupportedObject($object->object);
         }
 
-        $lessonIds = $this->catalog->publishedLessonIds($object->objectId);
+        $lessonIds = $this->catalog->publishedScheduledLessonIds($object->objectId);
         if ($lessonIds === null) {
             throw InvalidPlan::courseNotPlannable($object->objectId);
         }
@@ -78,6 +80,28 @@ final readonly class CreatePlaneScheduleAction
         $rules ??= PlanRules::none();
         $durationHours = count($lessonIds);
         $now = $this->clock->now();
+
+        // Платформенный курс: преподавателем плана становится автор курса
+        // (в том числе в личном домене ученика). В личном домене ученик
+        // указывает дату старта не раньше сегодняшнего дня (в часовом поясе
+        // домена); сегодняшняя дата допустима даже если свободных слотов на
+        // сегодня уже нет — план начнётся с ближайшего доступного слота.
+        $course = $this->catalog->course($object->objectId);
+        if ($course?->isPlatform() === true) {
+            if ($domain->isPersonal()) {
+                $timezone = $domain->timezone()->toDateTimeZone();
+                $startDate = LocalDate::fromDateTime($dateFrom, $timezone);
+                $today = LocalDate::fromDateTime($now, $timezone);
+
+                if ($startDate->isBefore($today)) {
+                    throw InvalidPlan::startDateInPast();
+                }
+            }
+
+            $resolvedTeacherId = $course->userId() !== null
+                ? new UserId($course->userId()->value)
+                : null;
+        }
 
         return $this->transaction->transactional(function () use (
             $domain,
@@ -129,7 +153,12 @@ final readonly class CreatePlaneScheduleAction
 
             // Personal-домен: самостоятельная запись владельца (self-enrollment).
             if ($domain->isPersonal()) {
-                $this->enrollments->enroll($saved, $actorId, $actorId);
+                $this->enrollments->enroll(
+                    $saved,
+                    $actorId,
+                    $actorId,
+                    analyzeConflicts: false,
+                );
             }
 
             // Ручные постановки и недельная ритмичность нового плана могут
@@ -147,6 +176,12 @@ final readonly class CreatePlaneScheduleAction
             }
 
             $this->conflicts->notifyNew($domain, $conflictsBefore);
+
+            // Анализ — после финального перепланирования домена: только тогда
+            // сохранённые в personal-домене конфликты соответствуют итогу.
+            if ($domain->isPersonal()) {
+                $this->conflictAnalysis->execute($domain->userId());
+            }
 
             return $saved;
         });

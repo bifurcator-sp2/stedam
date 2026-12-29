@@ -65,6 +65,16 @@ final class EloquentLearnDomainRepository implements LearnDomainRepositoryInterf
             ->all();
     }
 
+    public function listUpdatedSince(DateTimeImmutable $since): array
+    {
+        return LearnDomainModel::query()
+            ->where('updated_at', '>', $since)
+            ->orderBy('id')
+            ->get()
+            ->map(fn (LearnDomainModel $model): LearnDomain => $this->toDomain($model))
+            ->all();
+    }
+
     public function lockById(LearnDomainId $id): ?LearnDomain
     {
         $model = LearnDomainModel::query()
@@ -93,6 +103,7 @@ final class EloquentLearnDomainRepository implements LearnDomainRepositoryInterf
         $model->description = $domain->description();
         $model->timezone = $domain->timezone()->value;
         $model->rules = $domain->rules()->toArray();
+        $model->conflicts = $domain->conflicts();
         $model->scheduled_date = $domain->scheduledDate();
 
         try {
@@ -108,6 +119,29 @@ final class EloquentLearnDomainRepository implements LearnDomainRepositoryInterf
 
             throw $e;
         }
+
+        $fresh = LearnDomainModel::query()->findOrFail($model->id);
+
+        return $this->toDomain($fresh);
+    }
+
+    public function saveConflicts(LearnDomain $domain): LearnDomain
+    {
+        $id = $domain->id();
+
+        if ($id === null) {
+            throw LearnDomainNotFound::withId(0);
+        }
+
+        $model = LearnDomainModel::query()->find($id->value);
+
+        if ($model === null) {
+            throw LearnDomainNotFound::withId($id->value);
+        }
+
+        $model->conflicts = $domain->conflicts();
+        $model->timestamps = false;
+        $model->save();
 
         $fresh = LearnDomainModel::query()->findOrFail($model->id);
 
@@ -226,6 +260,7 @@ final class EloquentLearnDomainRepository implements LearnDomainRepositoryInterf
             rules: ScheduleRules::fromArray(
                 is_array($model->rules) ? $model->rules : [],
             ),
+            conflicts: is_array($model->conflicts) ? $model->conflicts : null,
         );
     }
 }

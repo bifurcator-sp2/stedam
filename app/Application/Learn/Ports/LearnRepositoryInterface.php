@@ -95,6 +95,35 @@ interface LearnRepositoryInterface
     ): ?Learn;
 
     /**
+     * Все прохождения ученика по конкретному плану (включая завершённые).
+     * Нужны последовательной выдаче learns и проверке порядка уроков.
+     *
+     * @return list<Learn>
+     */
+    public function listByPlanAndUser(int $planeScheduleId, int $userId): array;
+
+    /**
+     * Есть ли у кого-либо из пользователей неархивный learn этого урока.
+     *
+     * Метод используется для проверки доступа к содержимому урока: у
+     * ученика (или у наблюдаемого ребёнка) должен быть learn, прежде чем
+     * открывать урок даже на просмотр.
+     *
+     * @param list<int> $userIds
+     */
+    public function hasLearnForUsers(array $userIds, int $lessonId): bool;
+
+    /**
+     * Какие из уроков имеют хотя бы один неархивный learn у указанных
+     * пользователей. Для фильтрации списков и состава курса без N+1.
+     *
+     * @param list<int> $userIds
+     * @param list<int> $lessonIds
+     * @return list<int>
+     */
+    public function lessonIdsWithLearnsForUsers(array $userIds, array $lessonIds): array;
+
+    /**
      * Id прохождения (status = done) по паре user+lesson, которое ещё не
      * оценено: строки learn_grades нет либо её status ≠ graded.
      * null — такого прохождения нет.

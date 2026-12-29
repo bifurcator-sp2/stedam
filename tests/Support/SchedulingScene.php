@@ -7,11 +7,11 @@ namespace Tests\Support;
 use App\Application\Course\Strategies\AverageLessonGradesStrategy;
 use App\Application\Course\Strategies\LessonCountCompletionStrategy;
 use App\Application\LearningDomains\Actions\EnsurePersonalDomainAction;
+use App\Application\Scheduling\Actions\AnalyzeUserScheduleConflictsAction;
 use App\Application\Scheduling\Actions\ChangePlanRulesAction;
 use App\Application\Scheduling\Actions\DeletePlaneScheduleAction;
 use App\Application\Scheduling\Actions\RecalculatePlanProgressAction;
 use App\Application\Scheduling\Actions\CreatePlaneScheduleAction;
-use App\Application\Scheduling\Actions\CreateStandaloneLearnAction;
 use App\Application\Scheduling\Actions\DetectScheduleConflictsAction;
 use App\Application\Scheduling\Actions\EnrollStudentAction;
 use App\Application\Scheduling\Actions\PlanDomainDayAction;
@@ -28,6 +28,7 @@ use App\Application\Scheduling\Services\DomainScheduleCalculator;
 use App\Application\Scheduling\Services\ScheduleConflictMonitor;
 use App\Application\Scheduling\Services\PlanProgressRecalculator;
 use App\Application\Scheduling\Services\ScheduleNotifier;
+use App\Application\Scheduling\Services\SequentialLessonMaterializer;
 use App\Application\Scheduling\Services\ScheduleOccurrenceCollector;
 use App\Application\Scheduling\Services\StudentEnrollmentService;
 use App\Domain\LearningDomains\Entities\LearnDomain;
@@ -53,6 +54,7 @@ use Tests\Support\Fakes\FakeScheduleNotificationPort;
 use Tests\Support\Fakes\FakeTransactionManager;
 use Tests\Support\Fakes\FakeUserDirectory;
 use Tests\Support\Fakes\InMemoryLearnDomainRepository;
+use Tests\Support\Fakes\InMemoryLessonReader;
 use Tests\Support\Fakes\InMemoryPlaneScheduleRepository;
 use Tests\Support\Fakes\InMemoryPlaneScheduleUserRepository;
 
@@ -79,6 +81,8 @@ final class SchedulingScene
 
     public FakeLessonRepository $lessons;
 
+    public InMemoryLessonReader $lessonReader;
+
     public FakeLessonWeightPort $lessonWeights;
 
     public FakeScheduleNotificationPort $notifications;
@@ -97,6 +101,8 @@ final class SchedulingScene
 
     public DomainScheduleCalculator $calculator;
 
+    public SequentialLessonMaterializer $materializer;
+
     public StudentEnrollmentService $enrollmentService;
 
     public DomainRescheduler $rescheduler;
@@ -108,6 +114,8 @@ final class SchedulingScene
     public ScheduleOccurrenceCollector $occurrences;
 
     public DetectScheduleConflictsAction $detect;
+
+    public AnalyzeUserScheduleConflictsAction $analyzeConflicts;
 
     public ScheduleConflictMonitor $conflicts;
 
@@ -126,6 +134,7 @@ final class SchedulingScene
         $this->learns = new FakeLearnSchedulePort();
         $this->learnProgress = new FakeLearnProgressPort();
         $this->lessons = new FakeLessonRepository();
+        $this->lessonReader = new InMemoryLessonReader();
         $this->lessonWeights = new FakeLessonWeightPort();
         $this->notifications = new FakeScheduleNotificationPort();
         $this->users = new FakeUserDirectory();
@@ -177,6 +186,7 @@ final class SchedulingScene
             $this->domains,
             $this->occurrences,
             $this->conflictDetector,
+            $this->clock,
         );
         $this->conflicts = new ScheduleConflictMonitor(
             $this->detect,
@@ -193,13 +203,30 @@ final class SchedulingScene
             $this->clock,
         );
 
+        $this->analyzeConflicts = new AnalyzeUserScheduleConflictsAction(
+            $this->detect,
+            $this->plans,
+            $this->domains,
+            $this->catalog,
+            $this->lessonReader,
+            $this->ensurePersonal,
+            $this->notifier,
+        );
+
+        $this->materializer = new SequentialLessonMaterializer(
+            $this->calculator,
+            $this->catalog,
+            $this->learns,
+            $this->domains,
+            $this->enrollments,
+        );
+
         $this->enrollmentService = new StudentEnrollmentService(
             $this->enrollments,
-            $this->learns,
-            $this->calculator,
-            $this->domains,
+            $this->materializer,
             $this->enrollmentNotifications,
             $this->clock,
+            $this->analyzeConflicts,
         );
     }
 
@@ -237,10 +264,24 @@ final class SchedulingScene
 
     /**
      * @param list<int> $lessonIds
+     * @param list<int> $assignmentLessonIds уроки-задания (kind=assignment)
      */
-    public function addCourse(int $courseId, array $lessonIds, bool $published = true): void
-    {
-        $this->catalog->addCourse($courseId, $lessonIds, $published);
+    public function addCourse(
+        int $courseId,
+        array $lessonIds,
+        bool $published = true,
+        bool $platform = false,
+        ?int $userId = null,
+        array $assignmentLessonIds = [],
+    ): void {
+        $this->catalog->addCourse(
+            $courseId,
+            $lessonIds,
+            $published,
+            $platform,
+            $userId,
+            $assignmentLessonIds,
+        );
     }
 
     public function moscow(string $dateTime): DateTimeImmutable
@@ -259,6 +300,7 @@ final class SchedulingScene
             $this->rescheduler,
             $this->enrollmentService,
             $this->conflicts,
+            $this->analyzeConflicts,
             $this->transaction,
             $this->clock,
         );
@@ -285,26 +327,13 @@ final class SchedulingScene
         );
     }
 
-    public function standaloneAction(): CreateStandaloneLearnAction
-    {
-        return new CreateStandaloneLearnAction(
-            $this->domains,
-            $this->ensurePersonal,
-            $this->learns,
-            $this->lessons,
-            $this->transaction,
-            $this->clock,
-        );
-    }
-
     public function planDayAction(): PlanDomainDayAction
     {
         return new PlanDomainDayAction(
             $this->domains,
             $this->plans,
             $this->enrollments,
-            $this->calculator,
-            $this->learns,
+            $this->materializer,
             $this->transaction,
             $this->clock,
         );
@@ -321,6 +350,7 @@ final class SchedulingScene
             $this->learns,
             $this->notifier,
             $this->conflicts,
+            $this->analyzeConflicts,
             $this->transaction,
             $this->clock,
         );
@@ -336,6 +366,7 @@ final class SchedulingScene
             $this->rescheduler,
             $this->notifier,
             $this->conflicts,
+            $this->analyzeConflicts,
             $this->transaction,
             $this->clock,
         );
@@ -350,6 +381,7 @@ final class SchedulingScene
             $this->rescheduler,
             $this->notifier,
             $this->conflicts,
+            $this->analyzeConflicts,
             $this->transaction,
             $this->clock,
         );
@@ -362,6 +394,7 @@ final class SchedulingScene
             $this->domains,
             $this->access,
             $this->learns,
+            $this->analyzeConflicts,
             $this->transaction,
             $this->clock,
         );
@@ -389,6 +422,7 @@ final class SchedulingScene
             $this->enrollments,
             $this->access,
             $this->learns,
+            $this->analyzeConflicts,
             $this->transaction,
             $this->clock,
         );

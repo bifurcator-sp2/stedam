@@ -440,6 +440,110 @@ it('published валидируется как boolean', function () {
 });
 
 // ---------------------------------------------------------------------
+// Платформенная метка курса
+// ---------------------------------------------------------------------
+
+it('новый курс создаётся без метки platform', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+
+    $this->postJson('/api/courses', coursePayload())
+        ->assertCreated()
+        ->assertJsonPath('platform', false);
+});
+
+it('platform валидируется как boolean', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+
+    $this->patchJson("/api/courses/{$id}", ['platform' => 'maybe'])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['platform']);
+});
+
+it('админ ставит и снимает метку platform чужому курсу', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+
+    Sanctum::actingAs(apiUserWithRole('admin'));
+
+    $this->getJson("/api/courses/{$id}")
+        ->assertOk()
+        ->assertJsonPath('can.manage_platform', true);
+
+    $this->patchJson("/api/courses/{$id}", ['platform' => true])
+        ->assertOk()
+        ->assertJsonPath('platform', true)
+        ->assertJsonPath('user_id', fn (int $ownerId): bool => $ownerId > 0);
+
+    $this->patchJson("/api/courses/{$id}", ['platform' => false])
+        ->assertOk()
+        ->assertJsonPath('platform', false);
+});
+
+it('пользователь с ролью platform ставит и снимает метку platform чужому курсу', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+
+    Sanctum::actingAs(apiUserWithRole('platform'));
+
+    $this->getJson('/api/courses')
+        ->assertOk()
+        ->assertJsonPath('data.0.id', $id);
+
+    $this->getJson("/api/courses/{$id}")
+        ->assertOk()
+        ->assertJsonPath('can.manage_platform', true)
+        ->assertJsonPath('platform', false);
+
+    $this->patchJson("/api/courses/{$id}", ['platform' => true])
+        ->assertOk()
+        ->assertJsonPath('platform', true);
+
+    $this->patchJson("/api/courses/{$id}", ['platform' => false])
+        ->assertOk()
+        ->assertJsonPath('platform', false);
+});
+
+it('автор курса без admin/platform не меняет метку platform', function () {
+    $teacher = apiUserWithRole('teacher');
+    Sanctum::actingAs($teacher);
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+
+    $this->patchJson("/api/courses/{$id}", ['platform' => true])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'course_access_denied');
+
+    expect((bool) DB::table('courses')->where('id', $id)->value('platform'))->toBeFalse();
+});
+
+it('метку platform можно поставить опубликованному курсу', function () {
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+    $id = $this->postJson('/api/courses', coursePayload())->json('id');
+    $this->patchJson("/api/courses/{$id}", ['published' => true])->assertOk();
+
+    Sanctum::actingAs(apiUserWithRole('admin'));
+
+    $this->patchJson("/api/courses/{$id}", ['platform' => true])
+        ->assertOk()
+        ->assertJsonPath('platform', true)
+        ->assertJsonPath('published', true);
+});
+
+it('admin создаёт курс сразу с меткой platform', function () {
+    Sanctum::actingAs(apiUserWithRole('admin'));
+
+    $this->postJson('/api/courses', coursePayload(['platform' => true]))
+        ->assertCreated()
+        ->assertJsonPath('platform', true);
+
+    Sanctum::actingAs(apiUserWithRole('teacher'));
+
+    $this->postJson('/api/courses', coursePayload(['platform' => true]))
+        ->assertForbidden()
+        ->assertJsonPath('code', 'course_access_denied');
+});
+
+// ---------------------------------------------------------------------
 // Темы (правка через PATCH /courses/{id}, поля themes)
 // ---------------------------------------------------------------------
 
@@ -1043,6 +1147,99 @@ it('student-courses ищет и пагинирует', function () {
         ->assertJsonValidationErrors(['per_page']);
 });
 
+it('student-courses включает опубликованные платформенные курсы без публичного плана', function () {
+    $teacher = apiUserWithRole('teacher');
+    $student = apiUserWithRole('student');
+
+    $parentTax = studentCatalogTaxonomy('Программирование');
+    $childTax = studentCatalogTaxonomy('PHP', $parentTax);
+    $courseId = studentCatalogCourse($teacher, 'Платформенный курс', 'Доступен всем', taxId: $childTax);
+    studentCatalogLesson($teacher, $courseId);
+    DB::table('courses')->where('id', $courseId)->update(['platform' => true]);
+
+    // Черновик с меткой platform в каталог не попадает.
+    $draftId = studentCatalogCourse($teacher, 'Черновик платформы', published: false);
+    DB::table('courses')->where('id', $draftId)->update(['platform' => true]);
+
+    // Обычный опубликованный курс без публичного плана не попадает.
+    studentCatalogCourse($teacher, 'Курс без плана');
+
+    Sanctum::actingAs($student);
+
+    $response = $this->getJson('/api/courses/student-courses')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', null)
+        ->assertJsonPath('data.0.plane_schedule_id', null)
+        ->assertJsonPath('data.0.course_id', $courseId)
+        ->assertJsonPath('data.0.title', 'Платформенный курс')
+        ->assertJsonPath('data.0.description', 'Доступен всем')
+        ->assertJsonPath('data.0.platform', true)
+        ->assertJsonPath('data.0.date_from', null)
+        ->assertJsonPath('data.0.teacher_id', $teacher->id)
+        ->assertJsonPath('data.0.teacher.id', $teacher->id)
+        ->assertJsonPath('data.0.lessons_count', 1)
+        ->assertJsonPath('data.0.tax_id', $childTax)
+        ->assertJsonPath('data.0.breadcrumbs.1.title', 'PHP')
+        ->assertJsonPath('data.0.is_enrolled', false)
+        ->assertJsonPath('data.0.was_enrolled', false)
+        ->assertJsonPath('data.0.has_pending_request', false);
+
+    // Платформенный курс участвует в поиске и фильтре по таксономии.
+    $this->getJson('/api/courses/student-courses?search=ПЛАТФОРМЕННЫЙ')
+        ->assertOk()
+        ->assertJsonPath('data.0.course_id', $courseId);
+    $this->getJson("/api/courses/student-courses?tax_id={$parentTax}")
+        ->assertOk()
+        ->assertJsonPath('data.0.course_id', $courseId);
+});
+
+it('student-courses не дублирует платформенный курс с публичным планом и отдаёт его признак', function () {
+    $teacher = apiUserWithRole('teacher');
+    $student = apiUserWithRole('student');
+
+    $courseId = studentCatalogCourse($teacher, 'Платформенный курс с планом');
+    DB::table('courses')->where('id', $courseId)->update(['platform' => true]);
+    $planId = studentCatalogPlan($teacher, $courseId);
+
+    Sanctum::actingAs($student);
+
+    $response = $this->getJson('/api/courses/student-courses')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $planId)
+        ->assertJsonPath('data.0.plane_schedule_id', $planId)
+        ->assertJsonPath('data.0.course_id', $courseId)
+        ->assertJsonPath('data.0.platform', true);
+});
+
+it('student-courses отмечает запись на платформенный курс из личного плана', function () {
+    $teacher = apiUserWithRole('teacher');
+    $student = apiUserWithRole('student');
+
+    $courseId = studentCatalogCourse($teacher, 'Платформенный курс');
+    DB::table('courses')->where('id', $courseId)->update(['platform' => true]);
+
+    $personalDomain = (int) DB::table('learn_domains')
+        ->where('user_id', $student->id)
+        ->where('type', 'personal')
+        ->value('id');
+    $personalPlan = studentCatalogPlan($teacher, $courseId, [
+        'user_id' => $student->id,
+        'learn_domain_id' => $personalDomain,
+    ]);
+    studentCatalogEnroll($personalPlan, $student->id);
+
+    Sanctum::actingAs($student);
+
+    $this->getJson('/api/courses/student-courses')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.plane_schedule_id', null)
+        ->assertJsonPath('data.0.is_enrolled', true)
+        ->assertJsonPath('data.0.was_enrolled', true);
+});
+
 it('гость не имеет доступа к student-courses', function () {
     $this->getJson('/api/courses/student-courses')->assertUnauthorized();
 });
@@ -1081,3 +1278,105 @@ it('принимает региональный locale', function () {
         ->assertCreated()
         ->assertJsonPath('locale', 'en-US');
 });
+
+// ---------------------------------------------------------------------
+// Платформенный курс: самостоятельная запись в личный домен
+// ---------------------------------------------------------------------
+
+it('студент добавляет платформенный курс в личное расписание с teacher_id автора', function () {
+    $teacher = apiUserWithRole('teacher');
+    $courseId = studentCatalogCourse($teacher, 'Платформенный курс');
+    studentCatalogLesson($teacher, $courseId);
+    DB::table('courses')->where('id', $courseId)->update(['platform' => true]);
+
+    $student = apiUserWithRole('student');
+    Sanctum::actingAs($student);
+
+    $response = $this->postJson('/api/plane-schedules/self-enroll', [
+        'course_id' => $courseId,
+        'date_from' => now()->addDay()->toIso8601String(),
+    ])->assertCreated();
+
+    expect($response->json('user_id'))->toBe($student->id)
+        ->and($response->json('teacher_id'))->toBe($teacher->id)
+        ->and($response->json('object'))->toBe('course')
+        ->and($response->json('object_id'))->toBe($courseId);
+});
+
+it('платформенный курс можно добавить на сегодня без публичного плана', function () {
+    $teacher = apiUserWithRole('teacher');
+    $courseId = studentCatalogCourse($teacher, 'Платформенный курс');
+    studentCatalogLesson($teacher, $courseId);
+    DB::table('courses')->where('id', $courseId)->update(['platform' => true]);
+
+    // Курс не стоит ни в одном публичном расписании: для записи достаточно
+    // course_id и даты, начиная с сегодняшнего дня.
+    expect(DB::table('plane_schedules')->where('object_id', $courseId)->exists())->toBeFalse();
+
+    $student = apiUserWithRole('student');
+    Sanctum::actingAs($student);
+
+    $this->postJson('/api/plane-schedules/self-enroll', [
+        'course_id' => $courseId,
+        // Дата без времени трактуется как начало сегодняшнего дня.
+        'date_from' => now()->toDateString(),
+    ])
+        ->assertCreated()
+        ->assertJsonPath('user_id', $student->id)
+        ->assertJsonPath('teacher_id', $teacher->id)
+        ->assertJsonPath('object', 'course')
+        ->assertJsonPath('object_id', $courseId);
+});
+
+it('платформенный курс нельзя добавить вчера или раньше', function () {
+    $teacher = apiUserWithRole('teacher');
+    $courseId = studentCatalogCourse($teacher, 'Платформенный курс');
+    studentCatalogLesson($teacher, $courseId);
+    DB::table('courses')->where('id', $courseId)->update(['platform' => true]);
+
+    Sanctum::actingAs(apiUserWithRole('student'));
+
+    $this->postJson('/api/plane-schedules/self-enroll', [
+        'course_id' => $courseId,
+        'date_from' => now()->subDay()->startOfDay()->toIso8601String(),
+    ])
+        ->assertUnprocessable()
+        ->assertJsonPath('code', 'invalid_plan');
+
+    expect(DB::table('plane_schedules')->where('object_id', $courseId)->exists())->toBeFalse();
+});
+
+it('состав курса для ученика скрывает уроки без learns', function () {
+    $teacher = apiUserWithRole('teacher');
+    Sanctum::actingAs($teacher);
+
+    $courseId = $this->postJson('/api/courses', coursePayload())->assertCreated()->json('id');
+
+    $available = apiLesson('Доступный', 'Будет выдан', 'class_work');
+    $locked = apiLesson('Закрытый', 'Без learn', 'class_work');
+
+    $this->patchJson("/api/courses/{$courseId}", [
+        'themes' => [[
+            'title' => 'Введение',
+            'lessons' => [$available->id, $locked->id],
+        ]],
+    ])->assertOk();
+
+    $student = apiUserWithRole('student');
+    enrollStudentCourse($student, $courseId);
+
+    \App\Models\Learn::query()->create([
+        'user_id' => $student->id,
+        'lesson_id' => $available->id,
+    ]);
+
+    Sanctum::actingAs($student);
+
+    $response = $this->getJson("/api/courses/{$courseId}")->assertOk();
+    $lessons = $response->json('themes.0.lessons');
+
+    expect($lessons)->toHaveCount(1)
+        ->and($lessons[0]['lesson_id'])->toBe($available->id)
+        ->and($lessons[0]['lesson_id'])->not->toBe($locked->id);
+});
+

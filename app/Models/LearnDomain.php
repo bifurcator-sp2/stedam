@@ -26,6 +26,7 @@ class LearnDomain extends Model
         'title',
         'description',
         'rules',
+        'conflicts',
     ];
 
     protected $casts = [
@@ -33,6 +34,7 @@ class LearnDomain extends Model
         'type' => DomainType::class,
         'scheduled_date' => 'datetime',
         'rules' => 'array',
+        'conflicts' => 'array',
     ];
 
     public function owner(): BelongsTo
@@ -54,6 +56,22 @@ class LearnDomain extends Model
     public function learns(): HasMany
     {
         return $this->hasMany(Learn::class);
+    }
+
+    /**
+     * Расшифровка токена `$domain` для фронта: {id, title}.
+     *
+     * Та же форма, что у Course/Lesson token(): по id и title фронт строит
+     * ссылку на домен в уведомлении CourseDone.
+     *
+     * @return array{id: int|null, title: string}
+     */
+    public function token(): array
+    {
+        return [
+            'id' => $this->id !== null ? (int) $this->id : null,
+            'title' => (string) $this->title,
+        ];
     }
 
     public function isPersonal(): bool

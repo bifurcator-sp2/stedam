@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Application\Notifications\Actions\DeleteAllNotificationsAction;
+use App\Application\Notifications\Actions\DeleteNotificationAction;
 use App\Application\Notifications\Actions\ListNotificationsAction;
+use App\Application\Notifications\Actions\MarkAllNotificationsReadAction;
 use App\Application\Notifications\Actions\MarkNotificationsReadAction;
 use App\Enums\ActionNotificationType;
 use App\Enums\NotificationType;
@@ -115,5 +118,72 @@ class NotificationsController
         );
 
         return response()->json(['updated' => $updated]);
+    }
+
+    /**
+     * Пометить все уведомления текущего пользователя прочитанными.
+     *
+     * PATCH /notifications/read-all
+     *
+     * Уведомления других получателей не затрагиваются; уже прочитанные
+     * не перезаписываются. Возвращает число реально обновлённых.
+     */
+    public function markAllRead(Request $request, MarkAllNotificationsReadAction $markAllAsRead): JsonResponse
+    {
+        $user = $request->user();
+
+        $updated = $markAllAsRead->markAllAsRead(
+            notifiableType: $user->getMorphClass(),
+            notifiableId: (int) $user->getKey(),
+        );
+
+        return response()->json(['updated' => $updated]);
+    }
+
+    /**
+     * Удалить одно уведомление текущего пользователя.
+     *
+     * DELETE /notifications/{notificationId}
+     *
+     * id — UUID. Чужие и несуществующие id игнорируются (уведомления
+     * других получателей не затрагиваются). Возвращает число реально
+     * удалённых: 1 или 0.
+     */
+    public function destroy(Request $request, string $notificationId, DeleteNotificationAction $deleteNotification): JsonResponse
+    {
+        $validated = validator(
+            ['notification_id' => $notificationId],
+            ['notification_id' => ['required', 'string', 'uuid']],
+        )->validate();
+
+        $user = $request->user();
+
+        $deleted = $deleteNotification->delete(
+            notifiableType: $user->getMorphClass(),
+            notifiableId: (int) $user->getKey(),
+            notificationId: $validated['notification_id'],
+        );
+
+        return response()->json(['deleted' => $deleted]);
+    }
+
+    /**
+     * Удалить все уведомления текущего пользователя.
+     *
+     * DELETE /notifications
+     *
+     * Уведомления других получателей не затрагиваются. Возвращает число
+     * реально удалённых.
+     */
+    public function destroyAll(Request $request, DeleteAllNotificationsAction $deleteAll): JsonResponse
+    {
+        $user = $request->user();
+
+        $deleted = $deleteAll->deleteAll(
+            notifiableType: $user->getMorphClass(),
+            notifiableId: (int) $user->getKey(),
+        );
+
+        return response()->json(['deleted' => $deleted]);
     }
 }

@@ -8,7 +8,9 @@ use DateTimeImmutable;
 
 /**
  * Экземпляр курса в публичном расписании преподавателя — элемент каталога
- * student-courses. Строка соответствует одному plane_schedules.id.
+ * student-courses. Строка соответствует одному plane_schedules.id, а для
+ * опубликованного платформенного курса без публичного плана —
+ * самому курсу (planeScheduleId/dateFrom = null).
  */
 final readonly class PublicCoursePlan
 {
@@ -17,11 +19,11 @@ final readonly class PublicCoursePlan
      *                                                                 таксономии курса от корня к самому узлу
      */
     public function __construct(
-        public int $planeScheduleId,
+        public ?int $planeScheduleId,
         public int $courseId,
         public string $title,
         public string $description,
-        public DateTimeImmutable $dateFrom,
+        public ?DateTimeImmutable $dateFrom,
         public ?int $teacherId,
         public ?string $teacherFullName,
         public ?string $teacherCity,
@@ -32,5 +34,6 @@ final readonly class PublicCoursePlan
         public bool $isEnrolled,
         public bool $wasEnrolled,
         public bool $hasPendingRequest,
+        public bool $platform,
     ) {}
 }

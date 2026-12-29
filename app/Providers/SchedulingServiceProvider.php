@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Application\Learn\Ports\LearnStartPolicyInterface;
 use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
 use App\Application\Scheduling\Ports\LearnProgressPortInterface;
 use App\Application\Scheduling\Ports\LearnSchedulePortInterface;
@@ -24,12 +25,14 @@ use App\Infrastructure\Scheduling\Adapters\EloquentLearnProgressAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentLearnScheduleAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentLessonWeightAdapter;
 use App\Infrastructure\Scheduling\Adapters\EloquentUserDirectoryAdapter;
+use App\Infrastructure\Scheduling\Adapters\SequentialLearnStartPolicy;
 use App\Infrastructure\Scheduling\Persistence\EloquentPlaneScheduleRepository;
 use App\Infrastructure\Scheduling\Persistence\EloquentPlaneScheduleUserRepository;
 use App\Infrastructure\Scheduling\Notifications\EloquentScheduleNotificationPort;
 use App\Infrastructure\Scheduling\Notifications\EloquentStudentEnrollmentNotifier;
 use App\Domain\Learn\Events\LearnStatusChanged;
 use App\Listeners\Scheduling\RecalculatePlanProgressOnLearnGraded;
+use App\Listeners\Scheduling\ScheduleNextLessonOnLearnDone;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
@@ -63,6 +66,10 @@ final class SchedulingServiceProvider extends ServiceProvider
         $this->app->bind(
             LessonWeightPortInterface::class,
             EloquentLessonWeightAdapter::class,
+        );
+        $this->app->bind(
+            LearnStartPolicyInterface::class,
+            SequentialLearnStartPolicy::class,
         );
         $this->app->bind(
             ScheduleNotificationPortInterface::class,
@@ -120,5 +127,8 @@ final class SchedulingServiceProvider extends ServiceProvider
         // (docs/scheduler.md §2.3.3, §2.3.6). Автопоиск слушателей
         // отключён (bootstrap/app.php), поэтому регистрируем явно.
         Event::listen(LearnStatusChanged::class, RecalculatePlanProgressOnLearnGraded::class);
+        // Последовательная выдача: после прохождения занятия — следующий
+        // блок learns (задания + следующее занятие).
+        Event::listen(LearnStatusChanged::class, ScheduleNextLessonOnLearnDone::class);
     }
 }

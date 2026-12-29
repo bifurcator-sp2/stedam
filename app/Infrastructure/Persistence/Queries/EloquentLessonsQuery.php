@@ -114,9 +114,10 @@ final class EloquentLessonsQuery implements LessonsQueryInterface
 
         $query->orderByDesc($orderBy);
 
-        // «Актуальные уроки»: только уроки, для которых у пользователя есть
-        // learn с заполненным schedule_date. Ограничение действует всегда,
-        // в том числе без filter.
+        // «Актуальные уроки»: уроки, выданные ученику расписанием/планом —
+        // scheduled/future/прошедшие с датой либо задания плана без даты
+        // (plane_schedule_id заполнен). Ручные standalone-прохождения сюда
+        // не попадают. Ограничение действует всегда, в том числе без filter.
         if ($filter->viewerId !== null) {
             $viewerId = $filter->viewerId->value;
 
@@ -125,7 +126,28 @@ final class EloquentLessonsQuery implements LessonsQueryInterface
                 ->from('learns')
                 ->whereColumn('learns.lesson_id', 'lessons.id')
                 ->where('learns.user_id', $viewerId)
-                ->whereNotNull('learns.schedule_date'));
+                ->whereNull('learns.archived_at')
+                ->where(fn ($inner) => $inner
+                    ->whereNotNull('learns.schedule_date')
+                    ->orWhereNotNull('learns.plane_schedule_id')));
+        }
+
+        // Каталог учеников: только уроки, по которым есть неархивный learn
+        // у смотрящего (или у наблюдаемого ребёнка). Не даёт открыть
+        // содержимое/превью урока без learn.
+        if ($filter->learnedByUserIds !== null) {
+            $learnedByUserIds = array_values(array_map('intval', $filter->learnedByUserIds));
+
+            if ($learnedByUserIds === []) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereExists(fn ($sub) => $sub
+                    ->selectRaw('1')
+                    ->from('learns')
+                    ->whereColumn('learns.lesson_id', 'lessons.id')
+                    ->whereIn('learns.user_id', $learnedByUserIds)
+                    ->whereNull('learns.archived_at'));
+            }
         }
 
         // Срез «актуальных уроков»: сужает выборку по learns пользователя

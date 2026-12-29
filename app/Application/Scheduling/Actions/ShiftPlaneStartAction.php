@@ -45,6 +45,7 @@ final readonly class ShiftPlaneStartAction
         private LearnSchedulePortInterface $learns,
         private ScheduleNotifier $notifier,
         private ScheduleConflictMonitor $conflicts,
+        private AnalyzeUserScheduleConflictsAction $conflictAnalysis,
         private TransactionManagerInterface $transaction,
         private Clock $clock,
     ) {}
@@ -107,6 +108,10 @@ final readonly class ShiftPlaneStartAction
         });
 
         $this->notifyChanged($result['domain'], $result['changed']);
+
+        if ($result['domain']->isPersonal()) {
+            $this->conflictAnalysis->execute($result['domain']->userId());
+        }
 
         return $this->plans->findById($planId)
             ?? throw PlaneScheduleNotFound::withId($planId->value);

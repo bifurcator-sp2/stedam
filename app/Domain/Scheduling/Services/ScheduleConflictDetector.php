@@ -49,6 +49,13 @@ final class ScheduleConflictDetector
             for ($j = $i + 1; $j < $count; $j++) {
                 $second = $ordered[$j];
 
+                // Вхождения отсортированы по началу: если следующее начинается
+                // не раньше конца текущего, пересечься с ним (и со всеми
+                // последующими) уже нельзя.
+                if ($second->interval->start->getTimestamp() >= $first->interval->end->getTimestamp()) {
+                    break;
+                }
+
                 if (!$first->interval->overlaps($second->interval)) {
                     continue;
                 }

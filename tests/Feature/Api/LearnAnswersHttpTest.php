@@ -34,6 +34,21 @@ function httpRelate(User $teacher, User $student): void
     ]);
 }
 
+/**
+ * Выданное планом/учителем прохождение с датой: только такое можно
+ * стартовать после отмены ручного старта.
+ */
+function httpScheduledLearn(User $student, Lesson $lesson): \App\Models\Learn
+{
+    return \App\Models\Learn::query()->create([
+        'user_id' => $student->id,
+        'lesson_id' => $lesson->id,
+        'status' => \App\Domain\Learn\Enums\LearnStatus::Scheduled->value,
+        'status_date' => now(),
+        'schedule_date' => now()->addDay(),
+    ]);
+}
+
 function httpLesson(User $owner): Lesson
 {
     // Таксономия с РЕАЛЬНЫМ resolver-путём из GeneratorDiscovery
@@ -82,13 +97,15 @@ it('student autosaves strokes and they persist through done + grading', function
     httpRelate($teacher, $student);
     $lesson = httpLesson($teacher);
 
-    // Преподаватель видит ученика, ученик может стартовать своё.
+    // Преподаватель видит ученика; ученик стартует выданное прохождение.
     Sanctum::actingAs($student);
+
+    $scheduled = httpScheduledLearn($student, $lesson);
 
     $start = $this->postJson('/api/learn/begin', ['lesson_id' => $lesson->id])
         ->assertCreated();
     $learnId = $start->json('id');
-    expect($learnId)->toBeInt();
+    expect($learnId)->toBe($scheduled->id);
 
     $answers = [
         strokeAnswer(1),
@@ -133,6 +150,7 @@ it('manual grading moves learn_grades.status to graded and stores grade_info', f
     $lesson = httpLesson($teacher);
 
     Sanctum::actingAs($student);
+    httpScheduledLearn($student, $lesson);
     $learnId = $this->postJson('/api/learn/begin', ['lesson_id' => $lesson->id])
         ->assertCreated()
         ->json('id');
@@ -172,6 +190,7 @@ it('done stores strokes sent with the request into learns.answers', function () 
     $lesson = httpLesson($teacher);
 
     Sanctum::actingAs($student);
+    httpScheduledLearn($student, $lesson);
 
     $learnId = $this->postJson('/api/learn/begin', ['lesson_id' => $lesson->id])
         ->assertCreated()

@@ -5,6 +5,7 @@ return [
     // Key is the enum case name (shortName) returned by the API.
     'types' => [
         'RequestedAction' => 'Action confirmation request',
+        'CourseDone' => 'Course completed',
         'studentDoneLearn' => 'Student completed the lesson',
         'studentGradedLearn' => 'You received a grade',
     ],

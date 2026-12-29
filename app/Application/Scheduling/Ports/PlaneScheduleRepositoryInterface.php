@@ -47,6 +47,14 @@ interface PlaneScheduleRepositoryInterface
      */
     public function listActiveByTeacher(UserId $teacherId): array;
 
+    /**
+     * Планы (включая мягко удалённые), у которых updated_at строго новее
+     * `$since` — для сканера изменений расписания.
+     *
+     * @return list<PlaneSchedule>
+     */
+    public function listUpdatedSince(DateTimeImmutable $since): array;
+
     public function save(PlaneSchedule $plan): PlaneSchedule;
 
     /**

@@ -26,6 +26,7 @@ final class LearnDomainResource extends JsonResource
             'title' => $domain->title()->value,
             'description' => $domain->description(),
             'rules' => $domain->rules()->toArray(),
+            'conflicts' => $domain->conflicts(),
             'created_at' => $domain->createdAt()->format(DATE_ATOM),
             'updated_at' => $domain->updatedAt()->format(DATE_ATOM),
         ];

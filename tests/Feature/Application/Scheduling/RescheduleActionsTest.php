@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Domain\Learn\ValueObjects\LearnQuestions;
+use App\Domain\Learn\ValueObjects\LessonId as LearnLessonId;
 use App\Domain\Learn\ValueObjects\SnapshotHash;
+use App\Domain\Learn\ValueObjects\UserId as LearnUserId;
 use App\Domain\LearningDomains\ValueObjects\UserId;
 use App\Domain\Scheduling\Exceptions\InvalidPlan;
 use App\Domain\Scheduling\Exceptions\InvalidScheduleConstraint;
@@ -12,6 +14,28 @@ use App\Domain\Scheduling\ValueObjects\PlanRules;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
 use App\Domain\Scheduling\ValueObjects\ScheduleRules;
 use Tests\Support\SchedulingScene;
+
+/**
+ * Синтетически досыпает scheduled learns по всем вхождениям плана —
+ * сценарий для проверки перепланирования (в новом потоке они выдаются
+ * порциями, но перепланировщик обязан переносить и уже существующие).
+ */
+function seedPlannedLearns(SchedulingScene $scene, $plan, $domain): void
+{
+    $planId = $plan->id();
+    $planned = $scene->calculator->planForPlan($domain, $plan);
+
+    foreach ($planned->occurrences() as $occurrence) {
+        $scene->learns->schedule(
+            new LearnUserId(9),
+            new LearnLessonId($occurrence->lessonId),
+            $plan->learnDomainId(),
+            $planId,
+            $occurrence->interval->start,
+            $scene->clock->now(),
+        );
+    }
+}
 
 it('сдвигает начало плана и переносит scheduled learns с уведомлением', function () {
     $scene = new SchedulingScene();
@@ -26,6 +50,7 @@ it('сдвигает начало плана и переносит scheduled lea
         $scene->moscow('2026-12-17 00:00:00'),
     );
     $scene->enrollAction()->execute(new UserId(5), $plan->id(), new UserId(9));
+    seedPlannedLearns($scene, $plan, $domain);
 
     $shifted = $scene->shiftAction()->execute(
         new UserId(5),
@@ -93,6 +118,7 @@ it('меняет правила плана: переносит scheduled, не �
         $scene->moscow('2026-12-09 00:00:00'),
     );
     $scene->enrollAction()->execute(new UserId(5), $plan->id(), new UserId(9));
+    seedPlannedLearns($scene, $plan, $domain);
 
     $learns = $scene->learns->all();
     $learns[1]->start(
@@ -138,6 +164,7 @@ it('меняет правило домена и перепланирует learn
         $scene->moscow('2026-12-09 00:00:00'),
     );
     $scene->enrollAction()->execute(new UserId(5), $plan->id(), new UserId(9));
+    seedPlannedLearns($scene, $plan, $domain);
 
     $changed = $scene->updateRuleAction()->execute(
         new UserId(5),

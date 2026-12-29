@@ -26,7 +26,9 @@ final class PublicCoursePlanResource extends JsonResource
             'course_id' => $plan->courseId,
             'title' => $plan->title,
             'description' => $plan->description,
-            'date_from' => $plan->dateFrom->format(DATE_ATOM),
+            'platform' => $plan->platform,
+            // У платформенного курса без плана даты начала нет.
+            'date_from' => $plan->dateFrom?->format(DATE_ATOM),
             'teacher_id' => $plan->teacherId,
             'teacher' => $plan->teacherId === null ? null : [
                 'id' => $plan->teacherId,

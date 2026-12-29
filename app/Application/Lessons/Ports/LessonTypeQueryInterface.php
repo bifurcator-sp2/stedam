@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Application\Lessons\Ports;
 
 use App\Application\Lessons\DTOs\LessonTypeOption;
+use App\Domain\Lessons\Enums\LessonTypeKind;
 
 /**
  * Read-side справочника типов урока (`lesson_types`).
@@ -30,4 +31,14 @@ interface LessonTypeQueryInterface
      * `lessons.type`) и должны отдать его локализованное название.
      */
     public function optionByCode(string $code): ?LessonTypeOption;
+
+    /**
+     * Назначение каждого типа по коду: code => kind.
+     *
+     * Нужно планировщику/последовательности курса, чтобы отличить занятие
+     * от задания без загрузки переводов и без проверок конкретных кодов.
+     *
+     * @return array<string, LessonTypeKind>
+     */
+    public function kindsByCode(): array;
 }

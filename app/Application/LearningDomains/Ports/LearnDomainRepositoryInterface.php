@@ -31,6 +31,14 @@ interface LearnDomainRepositoryInterface
     public function listDueForDailyPlanning(DateTimeImmutable $now): array;
 
     /**
+     * Домены, у которых updated_at строго новее `$since` (сканер изменений
+     * расписания).
+     *
+     * @return list<LearnDomain>
+     */
+    public function listUpdatedSince(DateTimeImmutable $since): array;
+
+    /**
      * Загрузить домен для дневного планирования с блокировкой строки
      * (SELECT ... FOR UPDATE). Вызывается внутри транзакции действия.
      */
@@ -41,6 +49,12 @@ interface LearnDomainRepositoryInterface
      * personal/group.teacher маппится в DuplicateDomain.
      */
     public function save(LearnDomain $domain): LearnDomain;
+
+    /**
+     * Сохранить только конфликты, не меняя updated_at домена: сканер
+     * изменений не должен принимать запись отчёта за изменение расписания.
+     */
+    public function saveConflicts(LearnDomain $domain): LearnDomain;
 
     public function delete(LearnDomainId $id): void;
 

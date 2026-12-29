@@ -46,6 +46,21 @@ final readonly class ListCoursesAction
         int $page = 1,
         int $perPage = 20,
     ): Paginator {
+        // Пользователи с ролью platform (и admin) управляют меткой platform,
+        // поэтому им нужен доступ к списку всех курсов, а не только к
+        // назначенным/своим.
+        if ($viewer->canManagePlatform()) {
+            return $this->courses->listForOwner(
+                ownerId: null,
+                taxId: $taxId,
+                search: $search,
+                includeSystem: true,
+                allOwners: true,
+                page: $page,
+                perPage: $perPage,
+            );
+        }
+
         if ($viewer->isStudentView()) {
             $studentId = $viewer->userId();
 

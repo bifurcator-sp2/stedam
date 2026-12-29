@@ -355,6 +355,47 @@ final class EloquentLearnRepository implements LearnRepositoryInterface
         return $model === null ? null : $this->toEntity($model);
     }
 
+    public function listByPlanAndUser(int $planeScheduleId, int $userId): array
+    {
+        return LearnModel::query()
+            ->where('plane_schedule_id', $planeScheduleId)
+            ->where('user_id', $userId)
+            ->with(self::GRADE_RELATION)
+            ->orderBy('id')
+            ->get()
+            ->map(fn (LearnModel $model): LearnEntity => $this->toEntity($model))
+            ->all();
+    }
+
+    public function hasLearnForUsers(array $userIds, int $lessonId): bool
+    {
+        if ($userIds === []) {
+            return false;
+        }
+
+        return LearnModel::query()
+            ->whereIn('user_id', $userIds)
+            ->where('lesson_id', $lessonId)
+            ->whereNull('archived_at')
+            ->exists();
+    }
+
+    public function lessonIdsWithLearnsForUsers(array $userIds, array $lessonIds): array
+    {
+        if ($userIds === [] || $lessonIds === []) {
+            return [];
+        }
+
+        return LearnModel::query()
+            ->whereIn('user_id', $userIds)
+            ->whereIn('lesson_id', $lessonIds)
+            ->whereNull('archived_at')
+            ->distinct()
+            ->pluck('lesson_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+    }
+
     public function findIdOfUnfinishedLearn(UserId $userId, LessonId $lessonId): ?LearnId
     {
         $learnId = LearnModel::query()

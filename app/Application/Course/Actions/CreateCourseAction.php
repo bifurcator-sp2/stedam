@@ -44,8 +44,13 @@ final readonly class CreateCourseAction
         Locale $locale,
         ThresholdMultiplier $thresholdMultiplier,
         ?TaxonomyId $taxId = null,
+        bool $platform = false,
     ): Course {
         if (!$viewer->canCreate($ownerId)) {
+            throw CourseAccessDenied::edit(0);
+        }
+
+        if ($platform && !$viewer->canManagePlatform()) {
             throw CourseAccessDenied::edit(0);
         }
 
@@ -60,6 +65,7 @@ final readonly class CreateCourseAction
                 nextLessonThreshold: new NextLessonThreshold(1.0),
                 thresholdMultiplier: $thresholdMultiplier,
                 taxId: $taxId,
+                platform: $platform,
             ),
         );
     }

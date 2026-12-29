@@ -3,6 +3,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Application\Learn\Services\LessonContentAccess;
 use App\Application\LessonBlocks\Actions\AddBlockAction;
 use App\Application\LessonBlocks\DTOs\AddBlockData;
 use App\Application\Lessons\Actions\CreateLessonAction;
@@ -43,6 +44,7 @@ class LessonController
         private readonly SaveLessonAction $saveLesson,
         private readonly ListLessonTypesAction $listLessonTypes,
         private readonly LessonTypeQueryInterface $lessonTypesByCode,
+        private readonly LessonContentAccess $lessonContentAccess,
     ) {}
 
     public function make(Request $request): JsonResponse
@@ -214,6 +216,25 @@ class LessonController
             abort_unless($lesson->isSaved() && $lesson->isPublished(), 404);
         }
 
+        // Урок без learn нельзя открыть даже на просмотр: содержимое
+        // доступно только после выдачи (планом или преподавателем).
+        // Служебные роли и автор-не-ученик остаются с прежним доступом;
+        // для ученика правило действует строго, даже если он владелец.
+        $roles = $user->getRoleNames()->all();
+        if (!$this->lessonContentAccess->isStaff($roles)
+            && ($this->lessonContentAccess->isStudent($roles) || !$isOwner)
+        ) {
+            abort_unless(
+                $this->lessonContentAccess->canViewLesson(
+                    (int) $user->id,
+                    $roles,
+                    (int) $lesson->id,
+                ),
+                403,
+                'Lesson content is available only after a learn is issued'
+            );
+        }
+
         $lesson->load(['blocks.block', 'lessonBlockAsTests.block', 'taxonomies']);
 
         // Урок хранит только код типа (`lessons.type`): ставим его первым в
@@ -348,10 +369,17 @@ class LessonController
         $page = max(1, (int) $request->integer('page', 1));
         $perPage = max(1, min((int) $request->integer('per_page', 20), 100));
 
+        $roleNames = $user->getRoleNames()->all();
+        $learnedByUserIds = $this->lessonContentAccess->isStudent($roleNames)
+            && !$this->lessonContentAccess->isStaff($roleNames)
+                ? [(int) $user->id]
+                : null;
+
         $result = $listLessons->paginate(
             $request->query() + ['user_id' => (int) $user->id],
             $page,
             $perPage,
+            $learnedByUserIds,
         );
 
         return response()->json([

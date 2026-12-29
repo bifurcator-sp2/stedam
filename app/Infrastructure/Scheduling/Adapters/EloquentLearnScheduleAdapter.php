@@ -67,6 +67,48 @@ final class EloquentLearnScheduleAdapter implements LearnSchedulePortInterface
         return $learn;
     }
 
+    public function assignUnscheduled(
+        UserId $studentId,
+        LessonId $lessonId,
+        LearnDomainId $learnDomainId,
+        PlaneScheduleId $planeScheduleId,
+        DateTimeImmutable $now,
+    ): Learn {
+        $existing = $this->learns->findActiveForPlan(
+            userId: $studentId,
+            lessonId: $lessonId,
+            planeScheduleId: $planeScheduleId->value,
+            learnDomainId: $learnDomainId->value,
+        );
+
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        $learn = Learn::assign(
+            userId: $studentId,
+            lessonId: $lessonId,
+            now: $now,
+            learnDomainId: $learnDomainId->value,
+            planeScheduleId: $planeScheduleId->value,
+        );
+
+        $learn = $this->learns->insert($learn->withId($this->learns->reserveId()));
+        $this->drainInitialStatus($learn);
+
+        return $learn;
+    }
+
+    public function listForPlanUser(
+        PlaneScheduleId $planeScheduleId,
+        UserId $studentId,
+    ): array {
+        return $this->learns->listByPlanAndUser(
+            $planeScheduleId->value,
+            $studentId->value,
+        );
+    }
+
     public function listScheduledUnstarted(PlaneScheduleId $planeScheduleId): array
     {
         return $this->learns->listScheduledUnstartedByPlan($planeScheduleId->value);
@@ -121,36 +163,5 @@ final class EloquentLearnScheduleAdapter implements LearnSchedulePortInterface
     public function deleteUnstartedForPlan(PlaneScheduleId $planeScheduleId): int
     {
         return $this->learns->deleteUnstartedByPlan($planeScheduleId->value);
-    }
-
-    public function createStandalone(
-        UserId $studentId,
-        LessonId $lessonId,
-        LearnDomainId $personalDomainId,
-        DateTimeImmutable $now,
-    ): Learn {
-        $existing = $this->learns->findActiveForPlan(
-            userId: $studentId,
-            lessonId: $lessonId,
-            planeScheduleId: null,
-            learnDomainId: $personalDomainId->value,
-        );
-
-        if ($existing !== null) {
-            return $existing;
-        }
-
-        $learn = Learn::assign(
-            userId: $studentId,
-            lessonId: $lessonId,
-            now: $now,
-            learnDomainId: $personalDomainId->value,
-            planeScheduleId: null,
-        );
-
-        $learn = $this->learns->insert($learn->withId($this->learns->reserveId()));
-        $this->drainInitialStatus($learn);
-
-        return $learn;
     }
 }

@@ -74,6 +74,17 @@ final class EloquentPlaneScheduleRepository implements PlaneScheduleRepositoryIn
             ->all();
     }
 
+    public function listUpdatedSince(DateTimeImmutable $since): array
+    {
+        return PlaneScheduleModel::query()
+            ->withTrashed()
+            ->where('updated_at', '>', $since)
+            ->orderBy('id')
+            ->get()
+            ->map(fn (PlaneScheduleModel $model): PlaneSchedule => $this->toDomain($model))
+            ->all();
+    }
+
     public function save(PlaneSchedule $plan): PlaneSchedule
     {
         $id = $plan->id();

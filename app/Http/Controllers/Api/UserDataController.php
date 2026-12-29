@@ -182,6 +182,10 @@ class UserDataController extends Controller
             // Сам объект настроек (необязательный)
             'settings' => ['nullable', 'array'],
 
+            // Глобальный поиск на десктопе. Отсутствие ключа = true
+            // (дефолт добирает UserData::getSettingsAttribute()).
+            'settings.use_global_search_on_desktops' => ['nullable', 'boolean'],
+
             // Группа настроек рукописного ввода
             'settings.ink' => ['nullable', 'array'],
 

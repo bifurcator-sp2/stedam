@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domain\Lessons\Enums\LessonTypeKind;
 use App\Models\Concerns\UsesTimestamptz;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -14,6 +15,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * справочник, а не в коде. В срезе S0 порог сохранён, но временно не
  * участвует в решениях о доступе (docs/scheduler.md §2.3.6, §2.8).
  *
+ * `kind` — занятие (session) или задание (assignment). От него зависит,
+ * ставится ли урок в расписание и входит ли он в продолжительность плана.
+ *
  * Интерпретация типа (домашка под уроком, контрольная в конце) — задача UI.
  */
 class LessonType extends Model
@@ -22,12 +26,14 @@ class LessonType extends Model
 
     protected $fillable = [
         'code',
+        'kind',
         'next_lesson_threshold',
         'color',
         'sort',
     ];
 
     protected $casts = [
+        'kind' => LessonTypeKind::class,
         'next_lesson_threshold' => 'float',
         'sort' => 'integer',
     ];

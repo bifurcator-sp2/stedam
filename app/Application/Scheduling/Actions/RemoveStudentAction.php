@@ -37,6 +37,7 @@ final readonly class RemoveStudentAction
         private PlaneScheduleUserRepositoryInterface $enrollments,
         private DomainAccessPortInterface $access,
         private LearnSchedulePortInterface $learns,
+        private AnalyzeUserScheduleConflictsAction $conflictAnalysis,
         private TransactionManagerInterface $transaction,
         private Clock $clock,
     ) {}
@@ -67,12 +68,17 @@ final readonly class RemoveStudentAction
             $now = $this->clock->now();
 
             $this->enrollments->save($enrollment->withdraw($now));
-
-            return $this->learns->archiveFutureScheduledForUser(
+            $archived = $this->learns->archiveFutureScheduledForUser(
                 $planId,
                 new LearnUserId($studentId->value),
                 $now,
             );
+
+            if ($domain->isPersonal()) {
+                $this->conflictAnalysis->execute($domain->userId());
+            }
+
+            return $archived;
         });
     }
 

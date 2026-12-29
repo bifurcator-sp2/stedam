@@ -53,13 +53,26 @@ final readonly class SendBrowserPushForDatabaseNotifications
         // for a database channel $event->response — массив из toDatabase/toArray.
         $data = is_array($event->response) ? $event->response : [];
 
-        $this->sender->sendToSubscriptions($subscriptions, [
+        $payload = [
             'type' => 'NewNotifications',
             'title' => 'NewNotifications',
             'body' => 'NewNotifications',
             'url' => $this->resolveUrl($data),
             'data' => $data,
-        ]);
+        ];
+
+        // Уведомление может задать собственный push-payload (например,
+        // CourseDone со своим типом и данными). Иначе — стандартный
+        // NewNotifications. См. config/webpush.php.
+        if (method_exists($event->notification, 'toWebPush')) {
+            $custom = $event->notification->toWebPush($user);
+
+            if (is_array($custom)) {
+                $payload = array_replace($payload, $custom);
+            }
+        }
+
+        $this->sender->sendToSubscriptions($subscriptions, $payload);
     }
 
     /**

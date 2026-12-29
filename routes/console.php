@@ -40,6 +40,15 @@ Schedule::command('learn-domains:plan-day')
     ->withoutOverlapping()
     ->onOneServer();
 
+// Инкрементальный пересчёт пересечений после изменений доменов и планов.
+// Сканирует updated_at доменов/plane_schedules, находит учеников по активным
+// записям и преподавателей по teacher_id, ставит задачи анализа в очередь
+// (docs/scheduler.md §2.5.5).
+Schedule::command('schedule:scan-conflicts')
+    ->everyFiveMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
+
 // Системная архивация устаревших прохождений — раз в сутки в 05:00.
 // Критерии — в config/learn.php (переопределяются через .env).
 Schedule::command('learn:archive')

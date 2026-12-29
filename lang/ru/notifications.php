@@ -5,6 +5,7 @@ return [
     // Ключ — имя кейса enum (shortName), которое отдаётся в API.
     'types' => [
         'RequestedAction' => 'Запрос на подтверждение действия',
+        'CourseDone' => 'Курс пройден',
         'studentDoneLearn' => 'Ученик завершил урок',
         'studentGradedLearn' => 'Вы получили отметку',
     ],

@@ -625,7 +625,7 @@ final readonly class DomainScheduleCalculator
         }
 
         $lessonIds = $descriptor['lessonIds']
-            ?? $this->catalog->publishedLessonIds($object->objectId);
+            ?? $this->catalog->publishedScheduledLessonIds($object->objectId);
         if ($lessonIds === null) {
             throw InvalidPlan::courseNotPlannable($object->objectId);
         }
@@ -1071,7 +1071,7 @@ final readonly class DomainScheduleCalculator
             throw InvalidPlan::unsupportedObject($object->object);
         }
 
-        $lessonIds = $this->catalog->publishedLessonIds($object->objectId);
+        $lessonIds = $this->catalog->publishedScheduledLessonIds($object->objectId);
         if ($lessonIds === null) {
             throw InvalidPlan::courseNotPlannable($object->objectId);
         }
@@ -1152,7 +1152,7 @@ final readonly class DomainScheduleCalculator
 
             $weights = [];
             if ($source['object']->isCourse()) {
-                $lessonIds = $this->catalog->publishedLessonIds($source['object']->objectId);
+                $lessonIds = $this->catalog->publishedScheduledLessonIds($source['object']->objectId);
                 if ($lessonIds !== null && $lessonIds !== []) {
                     $weights = $this->resolveWeights($lessonIds);
                 }

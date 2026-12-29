@@ -125,6 +125,7 @@
 | `createdAt` | `DateTimeImmutable` | момент создания |
 | `updatedAt` | `DateTimeImmutable` | см. §3.5 |
 | `published` | `bool` | `false` до публикации; см. §3.9 |
+| `platform` | `bool` | платформенный курс; ставится/снимается только `admin` / роль `platform`; не является содержимым курса и не блокируется публикацией |
 | `deletedAt` | `?DateTimeImmutable` | soft delete |
 
 ### 3.2. Фабрики
@@ -145,9 +146,10 @@
 | `changeThreshold(NextLessonThreshold, now)` | новый порог открытия следующего урока |
 | `moveToTaxonomy(?TaxonomyId, now)` | см. §3.6 — только если нет уроков |
 | `setPublished(bool, now)` | публикация / снятие публикации, см. §3.9 |
+| `setPlatform(bool)` | метка платформенного курса; допустима и у опубликованного |
 
-Все операции шапки, кроме `setPublished`, у опубликованного курса бросают
-`CourseIsPublishedEdit` (§3.9).
+Все операции шапки, кроме `setPublished` и `setPlatform`, у опубликованного
+курса бросают `CourseIsPublishedEdit` (§3.9).
 
 ### 3.4. Локаль
 
@@ -749,6 +751,7 @@ final readonly class CourseViewerContext
 |-------|---------|
 | `canView(Course, isAssigned)` | `seesEverything()` → да; системный → для `student`/`parent` только `isAssigned`, для остальных `seesSystemCourses()`; иначе владелец, либо `isAssigned` |
 | `canEdit(Course)` | только `course.userId === viewerId`; для системного (`userId = null`) — только `admin` |
+| `canManagePlatform()` | `admin` (с алиасами) или роль `platform`; право менять метку `platform` у любого курса |
 | `canCreateCourse(ownerId)` | `ownerId === viewerId` И роль ≥ teacher; системный (`ownerId = null`) — **только `admin`** |
 | `canDelete(Course)` | `canEdit` |
 | `canAssign` | роль ≥ teacher |

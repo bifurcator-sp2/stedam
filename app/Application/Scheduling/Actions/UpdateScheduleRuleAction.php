@@ -41,6 +41,7 @@ final readonly class UpdateScheduleRuleAction
         private DomainRescheduler $rescheduler,
         private ScheduleNotifier $notifier,
         private ScheduleConflictMonitor $conflicts,
+        private AnalyzeUserScheduleConflictsAction $conflictAnalysis,
         private TransactionManagerInterface $transaction,
         private Clock $clock,
     ) {}
@@ -92,6 +93,10 @@ final readonly class UpdateScheduleRuleAction
         });
 
         $this->notifyChanged($result['domain'], $result['changed']);
+
+        if ($result['domain']->isPersonal()) {
+            $this->conflictAnalysis->execute($result['domain']->userId());
+        }
 
         return $result['changed'];
     }

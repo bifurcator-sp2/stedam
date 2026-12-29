@@ -22,7 +22,8 @@ use App\Domain\Lessons\ValueObjects\UserId;
  * Отличие от каталога (ListLessonsAction):
  *   — не учитывается таксономия (tax) — только поиск;
  *   — в список попадают только уроки, для которых у текущего ученика есть
- *     learn с заполненным schedule_date (запланированное прохождение);
+ *     выданный расписанием/планом learn (schedule_date либо задание плана
+ *     без даты);
  *   — по умолчанию сортировка по updated_at (недавно обновлённые — вверху);
  *   — параметр filter=unassigned|assigned|continue|grades сужает список
  *     по learns текущего пользователя и задаёт свою сортировку
@@ -58,7 +59,7 @@ final readonly class GetActualLessonsAction
                 onlyPublished: true,
                 orderBy: 'updated_at',
                 scope: $scope,
-                // viewerId передаётся всегда: по его learns с schedule_date
+                // viewerId передаётся всегда: по его выданным learns
                 // ограничивается выборка, а с filter — ещё и срез.
                 viewerId: new UserId($viewerId),
             ),

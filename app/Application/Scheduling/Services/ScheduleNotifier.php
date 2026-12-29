@@ -82,6 +82,31 @@ final readonly class ScheduleNotifier
      */
     public function notifyConflicts(array $recipientIds, array $conflicts): void
     {
+        $this->notifyConflictPayload('ScheduleConflictsDetected', $recipientIds, $conflicts);
+    }
+
+    /**
+     * Уведомление пользователю по итогам явного анализа расписания.
+     *
+     * Отдельный тип `ScheduleConflictsReport`: в `conflicts` лежит только
+     * детализация (домен/курс/урок/время), без служебных полей монитора.
+     *
+     * @param list<array<string, mixed>> $conflicts
+     */
+    public function notifyConflictReport(int $recipientId, array $conflicts): void
+    {
+        $this->notifyConflictPayload('ScheduleConflictsReport', [$recipientId], $conflicts);
+    }
+
+    /**
+     * @param list<int> $recipientIds
+     * @param list<array<string, mixed>> $conflicts
+     */
+    private function notifyConflictPayload(
+        string $type,
+        array $recipientIds,
+        array $conflicts,
+    ): void {
         if ($recipientIds === [] || $conflicts === []) {
             return;
         }
@@ -89,9 +114,11 @@ final readonly class ScheduleNotifier
         $this->notifications->send(
             array_values(array_unique($recipientIds)),
             [
-                'type' => 'ScheduleConflictsDetected',
-                'title' => 'Обнаружены пересечения в расписании',
-                'text' => 'В расписании есть занятия, совпадающие по времени.',
+                'type' => $type,
+                'title' => __('scheduler.conflicts.notification_title'),
+                'text' => __('scheduler.conflicts.notification_text', [
+                    'count' => count($conflicts),
+                ]),
                 'conflicts' => $conflicts,
             ],
         );

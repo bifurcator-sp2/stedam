@@ -21,6 +21,60 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
     private array $items = [];
     private int $nextId = 1;
 
+    /**
+     * @return list<Learn>
+     */
+    public function all(): array
+    {
+        return array_values($this->items);
+    }
+
+    public function hasLearnForUsers(array $userIds, int $lessonId): bool
+    {
+        foreach ($this->items as $learn) {
+            if (in_array($learn->userId()->value, $userIds, true)
+                && $learn->lessonId()->value === $lessonId
+                && !$learn->isArchived()
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function lessonIdsWithLearnsForUsers(array $userIds, array $lessonIds): array
+    {
+        $allowed = array_flip($lessonIds);
+        $result = [];
+
+        foreach ($this->items as $learn) {
+            if (in_array($learn->userId()->value, $userIds, true)
+                && isset($allowed[$learn->lessonId()->value])
+                && !$learn->isArchived()
+            ) {
+                $result[$learn->lessonId()->value] = true;
+            }
+        }
+
+        return array_map('intval', array_keys($result));
+    }
+
+    public function listByPlanAndUser(int $planeScheduleId, int $userId): array
+    {
+        $learns = array_values(array_filter(
+            $this->items,
+            static fn (Learn $learn): bool => $learn->planeScheduleId() === $planeScheduleId
+                && $learn->userId()->value === $userId,
+        ));
+
+        usort($learns, static fn (Learn $a, Learn $b): int =>
+            $a->id()?->value <=> $b->id()?->value
+        );
+
+        return $learns;
+    }
+
     /** @var array<int, int> learnId => последний grade id */
     private array $gradeIds = [];
     private int $nextGradeId = 1;

@@ -18,6 +18,7 @@ class LessonTypeSeeder extends Seeder
         $types = [
             [
                 'code' => 'class_work',
+                'kind' => 'session',
                 'next_lesson_threshold' => 0.75,
                 'color' => '#4CAF50',
                 'sort' => 10,
@@ -28,6 +29,7 @@ class LessonTypeSeeder extends Seeder
             ],
             [
                 'code' => 'home_work',
+                'kind' => 'assignment',
                 'next_lesson_threshold' => 0.333,
                 'color' => '#2196F3',
                 'sort' => 20,
@@ -38,6 +40,7 @@ class LessonTypeSeeder extends Seeder
             ],
             [
                 'code' => 'ind_work',
+                'kind' => 'assignment',
                 'next_lesson_threshold' => 0.50,
                 'color' => '#FF9800',
                 'sort' => 30,
@@ -48,6 +51,7 @@ class LessonTypeSeeder extends Seeder
             ],
             [
                 'code' => 'control_work',
+                'kind' => 'session',
                 'next_lesson_threshold' => 0.666,
                 'color' => '#F44336',
                 'sort' => 40,
@@ -62,6 +66,7 @@ class LessonTypeSeeder extends Seeder
             $type = LessonType::updateOrCreate(
                 ['code' => $data['code']],
                 [
+                    'kind' => $data['kind'],
                     'next_lesson_threshold' => $data['next_lesson_threshold'],
                     'color' => $data['color'],
                     'sort' => $data['sort'],

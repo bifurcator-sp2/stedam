@@ -3,11 +3,15 @@
 declare(strict_types=1);
 
 use App\Domain\Learn\Enums\LearnStatus;
+use App\Domain\LearningDomains\Entities\LearnDomain;
+use App\Domain\LearningDomains\ValueObjects\DomainTitle;
+use App\Domain\LearningDomains\ValueObjects\Timezone;
 use App\Domain\LearningDomains\ValueObjects\UserId;
 use App\Domain\Scheduling\Exceptions\InvalidPlan;
 use App\Domain\Scheduling\Exceptions\ScheduleAccessDenied;
 use App\Domain\Scheduling\ValueObjects\PlanObject;
 use App\Domain\Scheduling\ValueObjects\PlanRules;
+use App\Domain\Scheduling\ValueObjects\ScheduleRules;
 use Tests\Support\SchedulingScene;
 
 it('учитель создаёт план в своём групповом домене и получает date_to', function () {
@@ -64,6 +68,110 @@ it('self-enrollment создаёт personal-план, запись ученик�
         ->toBe('2026-12-21 08:00');
 });
 
+it('self-enrollment платформенного курса ставит teacher_id автора курса', function () {
+    $scene = new SchedulingScene();
+    $scene->addPersonalDomain(9);
+    $scene->addCourse(10, [101, 102], platform: true, userId: 5);
+
+    $plan = $scene->selfEnrollAction()->execute(
+        new UserId(9),
+        10,
+        $scene->moscow('2026-12-21 00:00:00'),
+    );
+
+    expect($plan->userId()->value)->toBe(9)
+        ->and($plan->teacherId()?->value)->toBe(5);
+});
+
+it('групповой план платформенного курса ставит teacher_id автора курса', function () {
+    $scene = new SchedulingScene();
+    $domain = $scene->addTeacherDomain(5);
+    $scene->addCourse(10, [101, 102], platform: true, userId: 7);
+
+    $plan = $scene->createPlanAction()->execute(
+        new UserId(5),
+        $domain->id(),
+        PlanObject::course(10),
+        $scene->moscow('2026-12-21 00:00:00'),
+    );
+
+    expect($plan->userId()->value)->toBe(5)
+        ->and($plan->teacherId()?->value)->toBe(7);
+});
+
+it('self-enrollment платформенного курса разрешает сегодня и запрещает вчера', function () {
+    $scene = new SchedulingScene();
+    $scene->addPersonalDomain(9);
+    $scene->addCourse(10, [101], platform: true, userId: 5);
+
+    // Вчерашняя дата относительно локального дня домена запрещена.
+    expect(fn () => $scene->selfEnrollAction()->execute(
+        new UserId(9),
+        10,
+        $scene->moscow('2026-12-16 00:00:00'),
+    ))->toThrow(InvalidPlan::class);
+
+    expect($scene->plans->plans)->toBe([]);
+
+    // Сегодняшняя дата допустима, даже если текущий момент уже прошёл.
+    $plan = $scene->selfEnrollAction()->execute(
+        new UserId(9),
+        10,
+        $scene->moscow('2026-12-17 00:00:00'),
+    );
+
+    expect($plan->userId()->value)->toBe(9)
+        ->and(count($scene->plans->plans))->toBe(1);
+});
+
+it('self-enrollment платформенного курса сегодня возможно без свободных слотов на сегодня', function () {
+    $scene = new SchedulingScene();
+    $rules = ScheduleRules::fromArray([
+        'version' => 1,
+        'availability' => [
+            [
+                'weekdays' => ['MO', 'TU', 'WE', 'TH', 'FR'],
+                'windows' => [['from' => '08:00', 'to' => '14:00']],
+            ],
+        ],
+        'limits' => ['max_lessons_per_day' => 6],
+        'availability_mode' => 'windows',
+        'periodical' => ['enabled' => false],
+    ]);
+    $personal = $scene->domains->add(LearnDomain::createPersonal(
+        new UserId(9),
+        new DomainTitle('Личное обучение'),
+        new Timezone('Europe/Moscow'),
+        $scene->clock->now(),
+        $rules,
+    ));
+    $scene->addCourse(20, [201, 202, 203, 204, 205, 206]);
+    $scene->addCourse(10, [101], platform: true, userId: 5);
+
+    // Первый план занимает все 6 слотов личного домена на сегодня.
+    $scene->createPlanAction()->execute(
+        new UserId(9),
+        $personal->id(),
+        PlanObject::course(20),
+        $scene->moscow('2026-12-17 00:00:00'),
+    );
+
+    $plan = $scene->selfEnrollAction()->execute(
+        new UserId(9),
+        10,
+        $scene->moscow('2026-12-17 00:00:00'),
+    );
+
+    $moscow = new DateTimeZone('Europe/Moscow');
+    $planId = $plan->id() ?? throw new LogicException('Saved plan must have an id');
+    $learn = $scene->learns->listScheduledUnstarted($planId)[0];
+
+    expect($plan->dateFrom()->setTimezone($moscow)->format('Y-m-d'))->toBe('2026-12-17')
+        ->and($learn->lessonId()->value)->toBe(101)
+        ->and($learn->scheduleDate()?->value->setTimezone($moscow)->format('Y-m-d H:i'))
+        ->toBe('2026-12-18 08:00');
+});
+
 it('self-enrollment сам создаёт personal-домен и правило по умолчанию', function () {
     $scene = new SchedulingScene();
     $scene->addCourse(10, [101, 102, 103]);
@@ -108,7 +216,7 @@ it('запись в будущий групповой план идемпоте�
         ->toBe('2026-12-21 08:00');
 });
 
-it('догоняет все уроки идущего курса с date_from по сегодня', function () {
+it('при записи в идущий курс выдаёт только первый блок, а не весь курс', function () {
     $scene = new SchedulingScene();
     $domain = $scene->addTeacherDomain(5);
 
@@ -124,22 +232,43 @@ it('догоняет все уроки идущего курса с date_from п
 
     $scene->enrollAction()->execute(new UserId(5), $plan->id(), new UserId(9));
 
-    $moscow = new DateTimeZone('Europe/Moscow');
     $learns = $scene->learns->all();
 
-    // По умолчанию доступно 08:00–14:00 (6 слотов в день): 16.12 — 6 уроков,
-    // 17.12 — 6 уроков; 18.12 (3 урока) ещё в будущем и не догоняется.
-    expect($learns)->toHaveCount(12)
-        ->and(array_map(static fn ($l): int => $l->lessonId()->value, $learns))
-        ->toBe(array_slice($lessons, 0, 12))
-        ->and($learns[0]->scheduleDate()?->value->setTimezone($moscow)->format('Y-m-d H:i'))
-        ->toBe('2026-12-16 08:00')
-        ->and($learns[5]->scheduleDate()?->value->setTimezone($moscow)->format('Y-m-d H:i'))
-        ->toBe('2026-12-16 13:00')
-        ->and($learns[6]->scheduleDate()?->value->setTimezone($moscow)->format('Y-m-d H:i'))
-        ->toBe('2026-12-17 08:00')
-        ->and($learns[11]->scheduleDate()?->value->setTimezone($moscow)->format('Y-m-d H:i'))
-        ->toBe('2026-12-17 13:00');
+    expect($learns)->toHaveCount(1)
+        ->and($learns[0]->lessonId()->value)->toBe(101)
+        ->and($learns[0]->scheduleDate())->not->toBeNull();
+});
+
+it('задания не входят в длительность плана, но входят в первый блок', function () {
+    $scene = new SchedulingScene();
+    $personal = $scene->addPersonalDomain(9);
+    $scene->addCourse(
+        10,
+        [100, 101, 102, 103],
+        assignmentLessonIds: [100, 102],
+    );
+
+    $plan = $scene->selfEnrollAction()->execute(
+        new UserId(9),
+        10,
+        $scene->moscow('2026-12-21 00:00:00'),
+    );
+
+    $learns = $scene->learns->all();
+    $byLesson = [];
+    foreach ($learns as $learn) {
+        $byLesson[$learn->lessonId()->value] = $learn;
+    }
+
+    // Длительность — только два занятия (101 и 103), а не четыре урока.
+    expect($plan->duration())->toBe(2)
+        ->and($learns)->toHaveCount(2)
+        ->and($byLesson[100]->status())->toBe(LearnStatus::Created)
+        ->and($byLesson[100]->scheduleDate())->toBeNull()
+        ->and($byLesson[100]->planeScheduleId())->toBe($plan->id()->value)
+        ->and($byLesson[101]->status())->toBe(LearnStatus::Scheduled)
+        ->and($scene->learns->assignCalls)->toBe(1)
+        ->and($scene->learns->scheduleCalls)->toBe(1);
 });
 
 it('отдаёт слоты более раннему плану домена (приоритет по id)', function () {

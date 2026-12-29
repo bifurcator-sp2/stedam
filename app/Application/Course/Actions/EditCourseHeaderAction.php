@@ -75,17 +75,39 @@ final readonly class EditCourseHeaderAction
         ?DateTimeImmutable $now = null,
         ?bool $published = null,
         ?array $themes = null,
+        ?bool $platform = null,
     ): Course {
         $course = $this->courses->findById($courseId)
             ?? throw CourseNotFound::withId($courseId->value);
 
-        if (!$viewer->canEdit($course->userId())) {
+        // Метка platform — привилегированная: её может менять только admin и
+        // роль platform, даже если это автор курса (и наоборот: чужой для
+        // смотрящего курс остаётся доступен для смены одной только метки).
+        if ($platform !== null && !$viewer->canManagePlatform()) {
+            throw CourseAccessDenied::edit($courseId->value);
+        }
+
+        $hasContentChanges = $title !== null
+            || $description !== null
+            || $locale !== null
+            || $thresholdMultiplier !== null
+            || $changeTaxonomy
+            || $themes !== null
+            || $published !== null;
+
+        if (!$viewer->canEdit($course->userId())
+            && ($platform === null || $hasContentChanges)
+        ) {
             throw CourseAccessDenied::edit($courseId->value);
         }
 
         // Снятие публикации — атомарное действие: опубликованный курс сначала
         // снимают с публикации, и только следующим запросом меняют содержимое.
         if ($course->isPublished() && $published === false) {
+            if ($platform !== null) {
+                $course = $course->setPlatform($platform);
+            }
+
             return $this->courses->save($course->setPublished(false)->touch($now ?? new DateTimeImmutable()));
         }
 
@@ -111,6 +133,12 @@ final readonly class EditCourseHeaderAction
 
         if ($themes !== null) {
             $course = $this->replaceThemes($course, $themes);
+        }
+
+        // Метка platform не является содержимым курса: она меняется и у
+        // опубликованного курса (домен не проверяет здесь assertEditable()).
+        if ($platform !== null) {
+            $course = $course->setPlatform($platform);
         }
 
         // Публикация — последним шагом: правки шапки относятся к состоянию

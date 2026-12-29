@@ -22,10 +22,17 @@ use App\Domain\Lessons\ValueObjects\UserId;
  *   — scope        — срез «актуальных уроков» по learns пользователя
  *                    (null — без фильтра); сортировка задаётся срезом;
  *   — viewerId     — пользователь, по learns которого ограничивается выборка
- *                    «актуальных уроков» (learn с schedule_date) и срез.
+ *                    «актуальных уроков» (learn с schedule_date) и срез;
+ *   — learnedByUserIds — оставить только уроки, по которым есть неархивный
+ *                    learn хотя бы у одного из перечисленных пользователей
+ *                    (сам ученик или наблюдаемые дети). Для ограничения
+ *                    каталога учеников.
  */
 final readonly class LessonListFilter
 {
+    /**
+     * @param list<int>|null $learnedByUserIds
+     */
     public function __construct(
         public ?TaxonomyId $taxonomyId = null,
         public ?FullTextSearchQuery $search = null,
@@ -34,6 +41,7 @@ final readonly class LessonListFilter
         public string $orderBy = 'id',
         public ?ActualLessonsScope $scope = null,
         public ?UserId $viewerId = null,
+        public ?array $learnedByUserIds = null,
     ) {}
 
     public static function default(): self

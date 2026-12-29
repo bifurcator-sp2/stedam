@@ -21,9 +21,9 @@ use App\Application\Learn\Actions\SaveLearnCommentsAction;
 use App\Application\Learn\Actions\StartLearnAction;
 use App\Application\Learn\Context\ContextResolverInterface;
 use App\Application\Learn\Context\ViewerRole;
-use App\Application\Scheduling\Actions\CreateStandaloneLearnAction;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\SnapshotReaderInterface;
+use App\Application\Learn\Services\LessonContentAccess;
 use App\Application\Lessons\Actions\ListLessonTypesAction;
 use App\Application\Lessons\DTOs\LessonTypeOption;
 use App\Application\Lessons\Enums\ActualLessonsScope;
@@ -44,7 +44,6 @@ use App\Domain\Learn\ValueObjects\LessonId;
 use App\Domain\Lessons\ValueObjects\LessonId as LessonsLessonId;
 use App\Domain\Learn\ValueObjects\ScheduleDate;
 use App\Domain\Learn\ValueObjects\UserId;
-use App\Domain\LearningDomains\ValueObjects\UserId as DomainUserId;
 use App\Domain\Shared\Exceptions\RedirectConflict;
 use App\Http\Resources\LearnListResource;
 use App\Http\Resources\LearnResource;
@@ -61,12 +60,19 @@ use Illuminate\Validation\Rule;
 class LearnController
 {
     /**
-     * Каталог опубликованных уроков (для всех ролей): таксономия + поиск.
+     * Каталог опубликованных уроков: таксономия + поиск.
+     *
+     * Для служебных ролей — все опубликованные уроки. Ученик (и родитель)
+     * видит только уроки, по которым есть неархивный learn у него или
+     * наблюдаемого ребёнка: превью урока без learn запрещено.
      *
      * GET /lessons/learn?tax=<id>&search=<...>&page=1&per_page=20
      */
-    public function list_learn(Request $request, ListLessonsAction $listLessons): JsonResponse
-    {
+    public function list_learn(
+        Request $request,
+        ListLessonsAction $listLessons,
+        LessonContentAccess $lessonContentAccess,
+    ): JsonResponse {
         $user = $request->user();
         if (!$user) {
             return response()->json(['message' => 'Unauthenticated'], 401);
@@ -75,10 +81,16 @@ class LearnController
         $page = max(1, (int) $request->integer('page', 1));
         $perPage = max(1, min((int) $request->integer('per_page', 20), 100));
 
+        $roleNames = $user->getRoleNames()->all();
+        $learnedByUserIds = $lessonContentAccess->isStaff($roleNames)
+            ? null
+            : $lessonContentAccess->visibleUserIds((int) $user->id);
+
         $result = $listLessons->paginate(
             $request->query() + ['only_published' => true],
             $page,
             $perPage,
+            $learnedByUserIds,
         );
 
         return response()->json([
@@ -95,7 +107,8 @@ class LearnController
 
     /**
      * Актуальные уроки: опубликованные, без учёта автора и таксономии.
-     * Только уроки, для которых у текущего ученика есть learn с schedule_date.
+     * Только уроки, для которых у текущего ученика есть выданный расписанием
+     * или планом learn (с schedule_date либо задание плана без даты).
      *
      * GET /lessons/actual?search=<...>&filter=<unassigned|assigned|continue|grades>&page=1&per_page=20
      *
@@ -428,35 +441,6 @@ class LearnController
         ));
 
         return response()->json(new LearnResource($entity));
-    }
-
-    /**
-     * Отдельное прохождение урока вне плана в personal-домене ученика
-     * (docs/scheduler.md §2.5.7, §2.6).
-     *
-     * POST /learns/standalone
-     * body: { lesson_id: int }
-     * Ответ 201: LearnResource (status created, schedule_date = null).
-     */
-    public function standalone(
-        Request $request,
-        CreateStandaloneLearnAction $action,
-    ): JsonResponse {
-        $user = $request->user();
-        if (!$user) {
-            return response()->json(['message' => 'Unauthenticated'], 401);
-        }
-
-        $validated = $request->validate([
-            'lesson_id' => ['required', 'integer', 'exists:lessons,id'],
-        ]);
-
-        $entity = $action->execute(
-            new DomainUserId((int) $user->id),
-            (int) $validated['lesson_id'],
-        );
-
-        return response()->json(new LearnResource($entity), 201);
     }
 
     /**

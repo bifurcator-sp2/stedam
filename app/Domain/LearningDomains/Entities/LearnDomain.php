@@ -36,6 +36,7 @@ final class LearnDomain
         private ?DomainDescription $description,
         private Timezone $timezone,
         private ScheduleRules $rules,
+        private ?array $conflicts,
         private ?DateTimeImmutable $scheduledDate,
         private DateTimeImmutable $createdAt,
         private DateTimeImmutable $updatedAt,
@@ -56,6 +57,7 @@ final class LearnDomain
             description: null,
             timezone: $timezone,
             rules: $rules ?? ScheduleRules::defaultForDomain(),
+            conflicts: null,
             scheduledDate: null,
             createdAt: $now,
             updatedAt: $now,
@@ -77,6 +79,7 @@ final class LearnDomain
             description: null,
             timezone: $timezone,
             rules: $rules ?? ScheduleRules::defaultForDomain(),
+            conflicts: null,
             scheduledDate: null,
             createdAt: $now,
             updatedAt: $now,
@@ -94,6 +97,7 @@ final class LearnDomain
         DateTimeImmutable $createdAt,
         DateTimeImmutable $updatedAt,
         ?ScheduleRules $rules = null,
+        ?array $conflicts = null,
     ): self {
         return new self(
             id: $id,
@@ -103,6 +107,7 @@ final class LearnDomain
             description: $description,
             timezone: $timezone,
             rules: $rules ?? ScheduleRules::defaultForDomain(),
+            conflicts: $conflicts,
             scheduledDate: $scheduledDate,
             createdAt: $createdAt,
             updatedAt: $updatedAt,
@@ -129,6 +134,23 @@ final class LearnDomain
         return $this->title;
     }
 
+    /**
+     * Расшифровка токена `$domain` для фронта: {id, title}.
+     *
+     * В текстах уведомлений домен вставляется плейсхолдером `$domain`,
+     * как курс — `$course` (Course::token()). Пара к `$course`, чтобы
+     * фронт мог построить ссылки на достижение в контексте домена.
+     *
+     * @return array{id: int|null, title: string}
+     */
+    public function token(): array
+    {
+        return [
+            'id' => $this->id?->value,
+            'title' => $this->title->value,
+        ];
+    }
+
     public function description(): ?string
     {
         return $this->description?->value;
@@ -145,6 +167,16 @@ final class LearnDomain
     public function rules(): ScheduleRules
     {
         return $this->rules;
+    }
+
+    /**
+     * Последний рассчитанный отчёт о пересечениях (только для personal-домена).
+     *
+     * @return list<array<string, mixed>>|null null — расчёт ещё не выполнялся
+     */
+    public function conflicts(): ?array
+    {
+        return $this->conflicts;
     }
 
     public function scheduledDate(): ?DateTimeImmutable
@@ -182,6 +214,7 @@ final class LearnDomain
             $this->description,
             $this->timezone,
             $this->rules,
+            $this->conflicts,
             $this->scheduledDate,
             $this->createdAt,
             $this->updatedAt,
@@ -244,6 +277,37 @@ final class LearnDomain
         );
     }
 
+    /**
+     * Запечь последний рассчитанный отчёт о пересечениях расписания.
+     *
+     * updated_at не меняет: запись conflicts не должна выглядеть как изменение
+     * самого расписания для сканера изменений.
+     *
+     * @param list<array<string, mixed>>|null $conflicts
+     */
+    public function withConflicts(?array $conflicts): self
+    {
+        return $this->copy(
+            conflicts: $conflicts,
+            conflictsIsSet: true,
+        );
+    }
+
+    /**
+     * То же, что withConflicts(), но с явным updated_at — для админских
+     * сценариев/тестов.
+     *
+     * @param list<array<string, mixed>>|null $conflicts
+     */
+    public function changeConflicts(?array $conflicts, DateTimeImmutable $now): self
+    {
+        return $this->copy(
+            conflicts: $conflicts,
+            conflictsIsSet: true,
+            updatedAt: $now,
+        );
+    }
+
     public function equals(self $other): bool
     {
         return $this->id !== null
@@ -257,6 +321,8 @@ final class LearnDomain
         bool $descriptionIsSet = false,
         ?Timezone $timezone = null,
         ?ScheduleRules $rules = null,
+        ?array $conflicts = null,
+        bool $conflictsIsSet = false,
         ?DateTimeImmutable $scheduledDate = null,
         bool $scheduledDateIsSet = false,
         ?DateTimeImmutable $updatedAt = null,
@@ -269,6 +335,7 @@ final class LearnDomain
             $descriptionIsSet ? $description : $this->description,
             $timezone ?? $this->timezone,
             $rules ?? $this->rules,
+            $conflictsIsSet ? $conflicts : $this->conflicts,
             $scheduledDateIsSet ? $scheduledDate : $this->scheduledDate,
             $this->createdAt,
             $updatedAt ?? $this->updatedAt,

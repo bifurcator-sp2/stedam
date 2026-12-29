@@ -34,39 +34,43 @@ final readonly class CourseViewerContext
         private ?UserId $userId,
         private CourseViewerRole $role,
         private array $childStudentIds = [],
+        private bool $canManagePlatform = false,
     ) {}
 
     public static function admin(?UserId $userId): self
     {
-        return new self($userId, CourseViewerRole::Admin);
+        return new self($userId, CourseViewerRole::Admin, [], true);
     }
 
-    public static function methodologist(?UserId $userId): self
+    public static function methodologist(?UserId $userId, bool $canManagePlatform = false): self
     {
-        return new self($userId, CourseViewerRole::Methodologist);
+        return new self($userId, CourseViewerRole::Methodologist, [], $canManagePlatform);
     }
 
-    public static function headteacher(?UserId $userId): self
+    public static function headteacher(?UserId $userId, bool $canManagePlatform = false): self
     {
-        return new self($userId, CourseViewerRole::Headteacher);
+        return new self($userId, CourseViewerRole::Headteacher, [], $canManagePlatform);
     }
 
-    public static function teacher(UserId $userId): self
+    public static function teacher(UserId $userId, bool $canManagePlatform = false): self
     {
-        return new self($userId, CourseViewerRole::Teacher);
+        return new self($userId, CourseViewerRole::Teacher, [], $canManagePlatform);
     }
 
-    public static function student(UserId $userId): self
+    public static function student(UserId $userId, bool $canManagePlatform = false): self
     {
-        return new self($userId, CourseViewerRole::Student);
+        return new self($userId, CourseViewerRole::Student, [], $canManagePlatform);
     }
 
     /**
      * @param list<UserId> $childStudentIds
      */
-    public static function parent(UserId $userId, array $childStudentIds): self
-    {
-        return new self($userId, CourseViewerRole::Parent, $childStudentIds);
+    public static function parent(
+        UserId $userId,
+        array $childStudentIds,
+        bool $canManagePlatform = false,
+    ): self {
+        return new self($userId, CourseViewerRole::Parent, $childStudentIds, $canManagePlatform);
     }
 
     public static function guest(): self
@@ -101,6 +105,19 @@ final readonly class CourseViewerContext
     }
 
     /**
+     * Может ли смотрящий ставить/снимать метку platform курса.
+     *
+     * Право есть у admin (включая алиасы его роли) и у пользователя с
+     * ролью platform. Роль platform не обязана совпадать с ролью смотрящего
+     * в матрице курсов (например, платформенный пользователь может быть
+     * также teacher), поэтому право хранится отдельным флагом.
+     */
+    public function canManagePlatform(): bool
+    {
+        return $this->canManagePlatform;
+    }
+
+    /**
      * Видит ли смотрящий системные курсы (user_id = null).
      */
     public function seesSystemCourses(): bool
@@ -127,7 +144,7 @@ final readonly class CourseViewerContext
      */
     public function canView(?UserId $courseOwnerId, bool $isAssigned = false): bool
     {
-        if ($this->role->seesEverything()) {
+        if ($this->role->seesEverything() || $this->canManagePlatform) {
             return true;
         }
 

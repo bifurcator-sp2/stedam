@@ -138,7 +138,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/parent/children', [LearnController::class, 'parentChildren']);
     Route::get('/parent/learns', [LearnController::class, 'parentLearns']);
     Route::post('/learns/schedule', [LearnController::class, 'schedule']);
-    Route::post('/learns/standalone', [LearnController::class, 'standalone']);
     Route::get('/learns/{learn}', [LearnController::class, 'show'])->whereNumber('learn');
 
     Route::post('/learns/{learn}/grade', [LearnController::class, 'grade'])->whereNumber('learn');
@@ -356,6 +355,8 @@ Route::middleware('auth:sanctum')->prefix('schedule')->group(function () {
         ->where('key', '[a-z0-9_-]+')
         ->name('api.schedule.domain-template');
     Route::get('/conflicts', [$c, 'conflicts'])->name('api.schedule.conflicts');
+    Route::post('/conflicts/analyze', [$c, 'analyzeConflicts'])
+        ->name('api.schedule.conflicts.analyze');
     Route::get('/domains/{domainId}/conflicts', [$c, 'domainConflicts'])
         ->whereNumber('domainId')
         ->name('api.schedule.domain-conflicts');
@@ -389,6 +390,9 @@ Route::middleware('auth:sanctum')->prefix('notifications')->group(function () {
     $c = NotificationsController::class;
     Route::get('/', [$c, 'index']);
     Route::patch('/', [$c, 'setRead']);
+    Route::patch('/read-all', [$c, 'markAllRead']);
+    Route::delete('/', [$c, 'destroyAll']);
+    Route::delete('/{notificationId}', [$c, 'destroy']);
 });
 
 // --- Браузерные push (WebPush / VAPID), контракт: docs/browser-push-spec.md ---

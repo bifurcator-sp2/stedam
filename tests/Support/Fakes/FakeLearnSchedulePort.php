@@ -27,6 +27,8 @@ final class FakeLearnSchedulePort implements LearnSchedulePortInterface
 
     public int $rescheduleCalls = 0;
 
+    public int $assignCalls = 0;
+
     public bool $failOnNextSchedule = false;
 
     public function schedule(
@@ -66,6 +68,55 @@ final class FakeLearnSchedulePort implements LearnSchedulePortInterface
         )->withId(new LearnId($this->nextId++));
 
         return $this->items[$key] = $learn;
+    }
+
+    public function assignUnscheduled(
+        UserId $studentId,
+        LessonId $lessonId,
+        LearnDomainId $learnDomainId,
+        PlaneScheduleId $planeScheduleId,
+        DateTimeImmutable $now,
+    ): Learn {
+        $key = sprintf(
+            'plan:%d:%d:%d:%d',
+            $planeScheduleId->value,
+            $learnDomainId->value,
+            $studentId->value,
+            $lessonId->value,
+        );
+
+        if (isset($this->items[$key])) {
+            return $this->items[$key];
+        }
+
+        $this->assignCalls++;
+
+        $learn = Learn::assign(
+            userId: $studentId,
+            lessonId: $lessonId,
+            now: $now,
+            learnDomainId: $learnDomainId->value,
+            planeScheduleId: $planeScheduleId->value,
+        )->withId(new LearnId($this->nextId++));
+
+        return $this->items[$key] = $learn;
+    }
+
+    public function listForPlanUser(
+        PlaneScheduleId $planeScheduleId,
+        UserId $studentId,
+    ): array {
+        $learns = array_values(array_filter(
+            $this->items,
+            static fn (Learn $learn): bool => $learn->planeScheduleId() === $planeScheduleId->value
+                && $learn->userId()->value === $studentId->value,
+        ));
+
+        usort($learns, static fn (Learn $a, Learn $b): int =>
+            $a->id()?->value <=> $b->id()?->value
+        );
+
+        return $learns;
     }
 
     public function listScheduledUnstarted(PlaneScheduleId $planeScheduleId): array
@@ -163,35 +214,6 @@ final class FakeLearnSchedulePort implements LearnSchedulePortInterface
         }
 
         return $deleted;
-    }
-
-    public function createStandalone(
-        UserId $studentId,
-        LessonId $lessonId,
-        LearnDomainId $personalDomainId,
-        DateTimeImmutable $now,
-    ): Learn {
-        $key = sprintf(
-            'standalone:%d:%d:%d',
-            $personalDomainId->value,
-            $studentId->value,
-            $lessonId->value,
-        );
-
-        if (isset($this->items[$key])) {
-            return $this->items[$key];
-        }
-
-        $this->scheduleCalls++;
-
-        $learn = Learn::assign(
-            userId: $studentId,
-            lessonId: $lessonId,
-            now: $now,
-            learnDomainId: $personalDomainId->value,
-        )->withId(new LearnId($this->nextId++));
-
-        return $this->items[$key] = $learn;
     }
 
     /**

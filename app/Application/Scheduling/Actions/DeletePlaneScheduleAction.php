@@ -34,6 +34,7 @@ final readonly class DeletePlaneScheduleAction
         private LearnDomainRepositoryInterface $domains,
         private DomainAccessPortInterface $access,
         private LearnSchedulePortInterface $learns,
+        private AnalyzeUserScheduleConflictsAction $conflictAnalysis,
         private TransactionManagerInterface $transaction,
         private Clock $clock,
     ) {}
@@ -57,8 +58,13 @@ final readonly class DeletePlaneScheduleAction
             $now = $this->clock->now();
 
             $this->plans->save($plan->softDelete($now));
+            $deleted = $this->learns->deleteUnstartedForPlan($planId);
 
-            return $this->learns->deleteUnstartedForPlan($planId);
+            if ($domain->isPersonal()) {
+                $this->conflictAnalysis->execute($domain->userId());
+            }
+
+            return $deleted;
         });
     }
 

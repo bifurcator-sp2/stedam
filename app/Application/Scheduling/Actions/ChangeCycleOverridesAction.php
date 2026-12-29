@@ -146,7 +146,7 @@ final readonly class ChangeCycleOverridesAction
 
         $object = $plan->object();
         $lessonIds = $object->isCourse()
-            ? $this->catalog->publishedLessonIds($object->objectId)
+            ? $this->catalog->publishedScheduledLessonIds($object->objectId)
             : null;
         if ($lessonIds === null) {
             throw new InvalidScheduleConstraint(

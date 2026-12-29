@@ -31,6 +31,52 @@ it('создаёт personal-домен при создании пользова�
         ->and(DB::table('learn_domains')->where('id', $domain->id()->value)->value('rules'))->not->toBeNull();
 });
 
+it('сохраняет json-детализацию пересечений на personal-домене', function () {
+    $user = User::factory()->create();
+    $repository = app(LearnDomainRepositoryInterface::class);
+    $domain = $repository->findPersonalByUser(new UserId($user->id));
+
+    $conflicts = [
+        [
+            'first' => [
+                'domain' => ['id' => 1, 'title' => 'Школа'],
+                'course' => ['id' => 10, 'title' => 'Математика'],
+                'lesson' => ['id' => 101, 'title' => 'Урок 1'],
+                'start' => '2026-12-18T05:00:00+00:00',
+                'end' => '2026-12-18T05:45:00+00:00',
+            ],
+            'second' => ['...' => '...'],
+            'overlap' => [
+                'start' => '2026-12-18T05:00:00+00:00',
+                'end' => '2026-12-18T05:45:00+00:00',
+            ],
+        ],
+    ];
+
+    $repository->save($domain->changeConflicts($conflicts, new DateTimeImmutable()));
+    $reloaded = $repository->findPersonalByUser(new UserId($user->id));
+
+    expect($reloaded?->conflicts())->toEqual($conflicts);
+});
+
+it('сохраняет конфликты, не меняя updated_at домена', function () {
+    $user = User::factory()->create();
+    $repository = app(LearnDomainRepositoryInterface::class);
+    $domain = $repository->findPersonalByUser(new UserId($user->id));
+    $domainId = $domain->id()->value;
+
+    DB::table('learn_domains')->where('id', $domainId)->update([
+        'updated_at' => now()->subDay(),
+    ]);
+    $before = DB::table('learn_domains')->where('id', $domainId)->value('updated_at');
+
+    $repository->saveConflicts($domain->withConflicts([['probe' => true]]));
+    $after = DB::table('learn_domains')->where('id', $domainId)->value('updated_at');
+
+    expect($after)->toBe($before)
+        ->and($repository->findById($domain->id())?->conflicts())->toEqual([['probe' => true]]);
+});
+
 it('создаёт group.teacher-домен при назначении роли teacher', function () {
     Role::create(['name' => 'teacher', 'guard_name' => 'web']);
     $user = User::factory()->create();

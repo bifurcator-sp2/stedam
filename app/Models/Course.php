@@ -29,12 +29,14 @@ class Course extends Model
         'tax_id',
         'complexity',
         'published',
+        'platform',
     ];
 
     protected $casts = [
         'user_id' => 'integer',
         'tax_id' => 'integer',
         'published' => 'boolean',
+        'platform' => 'boolean',
         'next_lesson_threshold' => 'float',
         'threshold_multipler' => 'float',
         'complexity' => 'float',

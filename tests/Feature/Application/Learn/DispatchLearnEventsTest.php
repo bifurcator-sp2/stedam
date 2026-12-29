@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Event;
 use Tests\Support\Fakes\FakeLearnAnswersWriter;
 use Tests\Support\Fakes\FakeLearnCommentWriter;
 use Tests\Support\Fakes\FakeLearnQuestionsBuilder;
+use Tests\Support\Fakes\FakeLearnStartPolicy;
 use Tests\Support\Fakes\FakeLessonRepository;
 use Tests\Support\Fakes\FakeSnapshotResolver;
 use Tests\Support\Fakes\FakeStatusLogger;
@@ -88,20 +89,27 @@ function seedLearnReadyToGrade(InMemoryLearnRepository $repo): Learn
     return $learn;
 }
 
-it('start публикует LearnStatusChanged со статусом in_progress', function () {
+it('start существующего прохождения публикует LearnStatusChanged со статусом in_progress', function () {
     Event::fake();
 
     $lessons = new FakeLessonRepository();
     $lessons->add(10);
+    $repo = new InMemoryLearnRepository();
+    $repo->save(Learn::schedule(
+        userId: new UserId(1),
+        lessonId: new LessonId(10),
+        scheduleDate: new ScheduleDate(new DateTimeImmutable('2025-01-05 10:00:00 UTC')),
+        now: new DateTimeImmutable('2025-01-01 09:00:00 UTC'),
+    ));
     $action = new StartLearnAction(
-        new InMemoryLearnRepository(),
+        $repo,
         $lessons,
         new FakeSnapshotResolver(),
         new FakeLearnQuestionsBuilder(),
         new FakeStatusLogger(),
         learnEventsStudent(),
         learnEventsClock(),
-        ...learnDomainDeps(learnEventsClock()),
+        new FakeLearnStartPolicy(),
     );
 
     $action(new StartLearnData(new UserId(1), new LessonId(10)));
@@ -113,28 +121,33 @@ it('start публикует LearnStatusChanged со статусом in_progres
     );
 });
 
-it('start нового прохождения НЕ дублирует событие из ручного log()', function () {
+it('start существующего прохождения отправляет одно событие и одну запись аудита', function () {
     Event::fake();
 
     $lessons = new FakeLessonRepository();
     $lessons->add(10);
+    $repo = new InMemoryLearnRepository();
+    $repo->save(Learn::schedule(
+        userId: new UserId(1),
+        lessonId: new LessonId(10),
+        scheduleDate: new ScheduleDate(new DateTimeImmutable('2025-01-05 10:00:00 UTC')),
+        now: new DateTimeImmutable('2025-01-01 09:00:00 UTC'),
+    ));
     $logger = new FakeStatusLogger();
     $action = new StartLearnAction(
-        new InMemoryLearnRepository(),
+        $repo,
         $lessons,
         new FakeSnapshotResolver(),
         new FakeLearnQuestionsBuilder(),
         $logger,
         learnEventsStudent(),
         learnEventsClock(),
-        ...learnDomainDeps(learnEventsClock()),
+        new FakeLearnStartPolicy(),
     );
 
     $action(new StartLearnData(new UserId(1), new LessonId(10)));
 
-    // Одно событие в шину (буфер агрегата у нового прохождения пуст)…
     Event::assertDispatchedTimes(LearnStatusChanged::class, 1);
-    // …и ровно одна запись аудита из ручного logInitial-эквивалента.
     expect($logger->events)->toHaveCount(1);
 });
 

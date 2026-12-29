@@ -813,7 +813,7 @@ append-only история с индексом по `check_key` и времен�
 
 | Таблица | Назначение и ограничения |
 |---|---|
-| `courses` | Шапка курса: владелец (`NULL` — системный), `tax_id`, `locale`, `complexity`, пороги, `published`, soft delete. |
+| `courses` | Шапка курса: владелец (`NULL` — системный), `tax_id`, `locale`, `complexity`, пороги, `published`, `platform`, soft delete. |
 | `course_themes` | Темы курса; `(course_id, order)` уникальны. |
 | `course_theme_lessons` | Уроки в теме; уникальны `(theme_id, order)` и `(theme_id, lesson_id)`. `type_id` и `time_gap` удалены. |
 | `course_assignments` | Legacy-назначение курса ученику; `(course_id, student_id)` уникальны, `assigned_by` — `RESTRICT`. Новой подсистемой планирования не используется. |
@@ -987,7 +987,7 @@ append-only история с индексом по `check_key` и времен�
 
 ### Курсы
 
-- `courses`: `id` bigint **PK** · `user_id` bigint FK? · `title` varchar(255) · `description` text · `next_lesson_threshold` double · `locale` varchar(8) · `tax_id` bigint FK? · `complexity` double? · `created_at` timestamptz? · `updated_at` timestamptz? · `deleted_at` timestamptz? · `threshold_multipler` double · `published` bool
+- `courses`: `id` bigint **PK** · `user_id` bigint FK? · `title` varchar(255) · `description` text · `next_lesson_threshold` double · `locale` varchar(8) · `tax_id` bigint FK? · `complexity` double? · `created_at` timestamptz? · `updated_at` timestamptz? · `deleted_at` timestamptz? · `threshold_multipler` double · `published` bool · `platform` bool
 - `course_themes`: `id` bigint **PK** · `course_id` bigint FK · `title` varchar(255) · `order` int · `created_at` timestamptz? · `updated_at` timestamptz?
   - UNIQUE: (course_id, "order")
 - `course_theme_lessons`: `id` bigint **PK** · `theme_id` bigint FK · `lesson_id` bigint FK · `order` int · `created_at` timestamptz? · `updated_at` timestamptz?

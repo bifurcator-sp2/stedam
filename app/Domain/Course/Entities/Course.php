@@ -43,7 +43,10 @@ use DateTimeImmutable;
  *  - опубликованный курс (published === true) не редактируется: единственное
  *    допустимое изменение — снятие публикации (`setPublished(false)`);
  *    правка шапки, тем и уроков в темах → CourseIsPublishedEdit;
- *  - user_id === null — системный курс.
+ *  - user_id === null — системный курс;
+ *  - platform — платформенный курс: ученик может добавить его себе в
+ *    расписание личного домена; метку меняют только admin/platform
+ *    (проверка роли — в Application-слое, домен лишь хранит признак).
  *
  * Иммутабельна: каждая мутация возвращает новый экземпляр.
  */
@@ -64,6 +67,7 @@ final class Course
         private array $themes,
         private ?DateTimeImmutable $updatedAt,
         private bool $published = false,
+        private bool $platform = false,
     ) {}
 
     /**
@@ -80,6 +84,7 @@ final class Course
         NextLessonThreshold $nextLessonThreshold,
         ThresholdMultiplier $thresholdMultiplier,
         ?TaxonomyId $taxId = null,
+        bool $platform = false,
     ): self {
         return new self(
             id: null,
@@ -93,6 +98,7 @@ final class Course
             themes: [],
             updatedAt: null,
             published: false,
+            platform: $platform,
         );
     }
 
@@ -113,6 +119,7 @@ final class Course
         array $themes,
         ?DateTimeImmutable $updatedAt,
         bool $published = false,
+        bool $platform = false,
     ): self {
         foreach ($themes as $theme) {
             if ($theme->id() === null) {
@@ -134,6 +141,7 @@ final class Course
             themes: self::renumberThemes($themes),
             updatedAt: $updatedAt,
             published: $published,
+            platform: $platform,
         );
     }
 
@@ -155,6 +163,11 @@ final class Course
     public function isPublished(): bool
     {
         return $this->published;
+    }
+
+    public function isPlatform(): bool
+    {
+        return $this->platform;
     }
 
     public function title(): CourseTitle
@@ -231,6 +244,7 @@ final class Course
             $this->themes,
             $this->updatedAt,
             $this->published,
+            $this->platform,
         );
     }
 
@@ -255,6 +269,23 @@ final class Course
         }
 
         return $this->copy(publishedIsSet: true, published: $published);
+    }
+
+    // === Платформенная метка ===
+
+    /**
+     * Поставить/снять метку платформенного курса.
+     *
+     * Метка — не содержимое курса: она меняется и у опубликованного курса.
+     * Право менять её проверяет Application-слой (admin / роль platform).
+     */
+    public function setPlatform(bool $platform): self
+    {
+        if ($platform === $this->platform) {
+            return $this;
+        }
+
+        return $this->copy(platformIsSet: true, platform: $platform);
     }
 
     /**
@@ -620,6 +651,8 @@ final class Course
         ?DateTimeImmutable $updatedAt = null,
         bool $published = false,
         bool $publishedIsSet = false,
+        bool $platform = false,
+        bool $platformIsSet = false,
     ): self {
         return new self(
             $this->id,
@@ -633,6 +666,7 @@ final class Course
             $themes ?? $this->themes,
             $updatedAt ?? $this->updatedAt,
             $publishedIsSet ? $published : $this->published,
+            $platformIsSet ? $platform : $this->platform,
         );
     }
 }

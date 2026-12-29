@@ -34,6 +34,30 @@ interface LearnSchedulePortInterface
     ): Learn;
 
     /**
+     * Выдать урок-задание из плана без schedule_date (status created).
+     * Идемпотентно: если активное прохождение для (user, lesson, plan) уже
+     * есть, возвращает его.
+     */
+    public function assignUnscheduled(
+        UserId $studentId,
+        LessonId $lessonId,
+        LearnDomainId $learnDomainId,
+        PlaneScheduleId $planeScheduleId,
+        DateTimeImmutable $now,
+    ): Learn;
+
+    /**
+     * Все прохождения ученика по плану (включая завершённые) — для
+     * определения следующего урока в последовательности.
+     *
+     * @return list<Learn>
+     */
+    public function listForPlanUser(
+        PlaneScheduleId $planeScheduleId,
+        UserId $studentId,
+    ): array;
+
+    /**
      * Запланированные, но ещё не начатые прохождения плана (для
      * перепланирования, docs/scheduler.md §2.5.5).
      *
@@ -75,15 +99,4 @@ interface LearnSchedulePortInterface
      * @return int число удалённых прохождений
      */
     public function deleteUnstartedForPlan(PlaneScheduleId $planeScheduleId): int;
-
-    /**
-     * Создать standalone Learn (status created, без schedule_date) в
-     * personal-домене. Идемпотентно по активному прохождению в домене.
-     */
-    public function createStandalone(
-        UserId $studentId,
-        LessonId $lessonId,
-        LearnDomainId $personalDomainId,
-        DateTimeImmutable $now,
-    ): Learn;
 }

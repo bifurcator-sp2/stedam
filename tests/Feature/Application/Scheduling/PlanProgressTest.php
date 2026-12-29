@@ -104,11 +104,11 @@ it('удаляет план мягко и физически убирает то
     );
     $planId = $plan->id();
 
-    expect(count($scene->learns->all()))->toBe(2);
+    expect(count($scene->learns->all()))->toBe(1);
 
     $deleted = $scene->deletePlanAction()->execute(new UserId(9), $planId);
 
-    expect($deleted)->toBe(2)
+    expect($deleted)->toBe(1)
         ->and($scene->learns->all())->toBe([])
         ->and($scene->plans->plans[$planId->value]->isDeleted())->toBeTrue();
 });

@@ -106,7 +106,8 @@ final class PlaneSchedulesController
 
     /**
      * POST /api/plane-schedules/self-enroll — самостоятельная запись на курс
-     * в personal-домене (создаёт план и запись владельца).
+     * в personal-домене (создаёт план и запись владельца). Курс не обязан
+     * стоять в расписании; для платформенного курса дата — не раньше сегодня.
      */
     public function selfEnroll(
         Request $request,
@@ -121,7 +122,9 @@ final class PlaneSchedulesController
         $plan = $action->execute(
             userId: $this->actor($request),
             courseId: (int) $validated['course_id'],
-            dateFrom: Carbon::parse($validated['date_from'])->utc()->toDateTimeImmutable(),
+            // Дату разбирает SelfEnrollCourseAction: дата без времени —
+            // в часовом поясе personal-домена ученика.
+            dateFrom: $validated['date_from'],
             rules: $this->rulesFrom($validated['rules'] ?? []),
         );
 

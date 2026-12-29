@@ -8,8 +8,18 @@ use App\Models\User;
 use Database\Seeders\LessonTypeSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
+
+function lessonAccessRoleUser(string $role): User
+{
+    Role::firstOrCreate(['name' => $role, 'guard_name' => 'web']);
+    $user = User::factory()->create();
+    $user->assignRole($role);
+
+    return $user;
+}
 
 function lessonFor(User $user, array $overrides = []): Lesson
 {
@@ -47,6 +57,7 @@ it('GET /api/lessons/{id} возвращает справочник типов �
         ->toMatchArray([
             'id' => \App\Models\LessonType::whereCode('class_work')->value('id'),
             'code' => 'class_work',
+            'kind' => 'session',
             'title' => 'Классная работа',
             'description' => 'Работа выполняется на уроке',
             'color' => '#4CAF50',
@@ -70,6 +81,7 @@ it('GET /api/lessons/types отдаёт справочник с локализо
         ->toMatchArray([
             'id' => \App\Models\LessonType::whereCode('home_work')->value('id'),
             'code' => 'home_work',
+            'kind' => 'assignment',
             'title' => 'Домашняя работа',
             'description' => 'Работа выполняется дома',
             'color' => '#2196F3',
@@ -316,3 +328,106 @@ it('новый узел таксономии получает вес 2.5 по у
 
     expect((float) $taxonomy->fresh()->weight)->toBe(2.5);
 });
+
+it('ученик не может открыть урок без learn даже как превью', function () {
+    $owner = User::factory()->create();
+    $lesson = lessonFor($owner, ['published' => true]);
+    $student = lessonAccessRoleUser('student');
+
+    Sanctum::actingAs($student);
+
+    $this->getJson("/api/lessons/{$lesson->id}")
+        ->assertForbidden()
+        ->assertJsonPath('message', 'Lesson content is available only after a learn is issued');
+});
+
+it('ученик открывает урок, только когда у него есть learn', function () {
+    $owner = User::factory()->create();
+    $lesson = lessonFor($owner, ['published' => true]);
+    $student = lessonAccessRoleUser('student');
+
+    \App\Models\Learn::query()->create([
+        'user_id' => $student->id,
+        'lesson_id' => $lesson->id,
+    ]);
+
+    Sanctum::actingAs($student);
+
+    $this->getJson("/api/lessons/{$lesson->id}")->assertOk();
+});
+
+it('архивный learn не открывает урок', function () {
+    $owner = User::factory()->create();
+    $lesson = lessonFor($owner, ['published' => true]);
+    $student = lessonAccessRoleUser('student');
+
+    \App\Models\Learn::query()->create([
+        'user_id' => $student->id,
+        'lesson_id' => $lesson->id,
+        'archived_at' => now(),
+    ]);
+
+    Sanctum::actingAs($student);
+
+    $this->getJson("/api/lessons/{$lesson->id}")->assertForbidden();
+});
+
+it('преподаватель по-прежнему может смотреть опубликованный урок без learn', function () {
+    $owner = User::factory()->create();
+    $lesson = lessonFor($owner, ['published' => true]);
+    $teacher = lessonAccessRoleUser('teacher');
+
+    Sanctum::actingAs($teacher);
+
+    $this->getJson("/api/lessons/{$lesson->id}")->assertOk();
+});
+
+it('каталог /lessons/learn для ученика содержит только уроки с learn', function () {
+    $owner = User::factory()->create();
+    $available = lessonFor($owner, ['title' => 'Доступный', 'published' => true]);
+    $locked = lessonFor($owner, ['title' => 'Закрытый', 'published' => true]);
+    $student = lessonAccessRoleUser('student');
+
+    \App\Models\Learn::query()->create([
+        'user_id' => $student->id,
+        'lesson_id' => $available->id,
+    ]);
+
+    Sanctum::actingAs($student);
+
+    $response = $this->getJson('/api/lessons/learn')->assertOk();
+
+    expect(collect($response->json('data'))->pluck('id')->all())
+        ->toBe([$available->id])
+        ->and($response->json('data.0.id'))->not->toBe($locked->id);
+});
+
+it('ученик-владелец тоже не открывает урок без learn', function () {
+    $student = lessonAccessRoleUser('student');
+    $lesson = lessonFor($student, ['published' => true]);
+
+    Sanctum::actingAs($student);
+
+    $this->getJson("/api/lessons/{$lesson->id}")->assertForbidden();
+});
+
+it('список моих уроков для ученика без learns пуст', function () {
+    $student = lessonAccessRoleUser('student');
+    lessonFor($student, ['published' => true]);
+
+    Sanctum::actingAs($student);
+
+    $this->getJson('/api/lessons')
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+
+    \App\Models\Learn::query()->create([
+        'user_id' => $student->id,
+        'lesson_id' => \App\Models\Lesson::query()->value('id'),
+    ]);
+
+    $this->getJson('/api/lessons')
+        ->assertOk()
+        ->assertJsonCount(1, 'data');
+});
+

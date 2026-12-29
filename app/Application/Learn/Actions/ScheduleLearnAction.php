@@ -76,10 +76,9 @@ final readonly class ScheduleLearnAction
             // Ручное (пере)планирование вне плана допустимо только в
             // personal-домене ученика (docs/scheduler.md §2.3.5, §2.8):
             // в групповых доменах источник learns — plane_schedules.
-            $personal = $this->domains->findPersonalByUser($data->targetUserId)
-                ?? $this->ensurePersonalDomain->execute(
-                    new DomainUserId($data->targetUserId->value),
-                );
+            $targetUserId = new DomainUserId($data->targetUserId->value);
+            $personal = $this->domains->findPersonalByUser($targetUserId)
+                ?? $this->ensurePersonalDomain->execute($targetUserId);
             $learnDomainId = $personal->id()
                 ?? throw new \LogicException('Saved personal domain must have an id');
 

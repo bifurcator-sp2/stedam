@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Application\LearningDomains\Actions\GetLearnDomainAction;
 use App\Application\LearningDomains\Ports\DomainAccessPortInterface;
 use App\Application\Learn\Context\ContextResolverInterface;
+use App\Application\Scheduling\Actions\AnalyzeUserScheduleConflictsAction;
 use App\Application\Scheduling\Actions\DetectScheduleConflictsAction;
 use App\Application\Scheduling\DTOs\SandboxCycleOverrides;
 use App\Application\Scheduling\DTOs\SandboxVirtualPlan;
@@ -413,9 +414,12 @@ final class ScheduleController
     /**
      * GET /api/schedule/conflicts?user_id=
      *
-     * Предупреждения о пересечениях занятости ученика/преподавателя.
-     * Без user_id — текущий пользователь; другой пользователь — только
-     * если он виден смотрящему по контексту (родитель/учитель/admin).
+     * Предупреждения о пересечениях по всем расписаниям, к которым
+     * пользователь имеет отношение (ученик, преподаватель, владелец
+     * personal-домена). Вхождения ученических и преподавательских планов
+     * сравниваются между собой. Без user_id — текущий пользователь; другой
+     * пользователь — только если он виден смотрящему по контексту
+     * (родитель/учитель/admin).
      */
     public function conflicts(
         Request $request,
@@ -448,6 +452,22 @@ final class ScheduleController
                 $conflicts,
             ),
         ]);
+    }
+
+    /**
+     * POST /api/schedule/conflicts/analyze — доступно любому пользователю.
+     *
+     * Пересчитывает пересечения его расписаний, возвращает локализованный
+     * отчёт и запекает детализацию в personal-домен (поле conflicts).
+     * Если пересечения есть — отправляет отдельное уведомление с деталями.
+     */
+    public function analyzeConflicts(
+        Request $request,
+        AnalyzeUserScheduleConflictsAction $action,
+    ): JsonResponse {
+        $report = $action->execute(new UserId((int) $request->user()->id));
+
+        return response()->json($report->toArray());
     }
 
     /**

@@ -16,6 +16,7 @@ use App\Application\Course\Exceptions\CourseAccessDenied;
 use App\Application\Course\Exceptions\CourseNotFound;
 use App\Application\Course\Ports\CourseRepositoryInterface;
 use App\Application\Course\Ports\LessonReaderInterface;
+use App\Application\Learn\Services\LessonContentAccess;
 use App\Domain\Course\Entities\Course;
 use App\Domain\Course\ValueObjects\CourseDescription;
 use App\Domain\Course\ValueObjects\CourseId;
@@ -48,6 +49,7 @@ final readonly class CoursesController
         private EloquentCourseContextResolver $contextResolver,
         private CourseRepositoryInterface $courses,
         private LessonReaderInterface $lessonReader,
+        private LessonContentAccess $lessonContentAccess,
     ) {}
 
     // ------------------------------------------------------------------
@@ -65,11 +67,13 @@ final readonly class CoursesController
 
     /**
      * GET /api/courses/student-courses — каталог экземпляров опубликованных
-     * курсов, стоящих в расписаниях публичных (group.teacher) доменов.
+     * курсов, стоящих в расписаниях публичных (group.teacher) доменов, а также
+     * опубликованных платформенных курсов без действующего публичного плана.
      *
      * Строка ответа — plane_schedules.id: один курс может быть представлен
      * несколькими потоками, каждый со своим преподавателем, датой старта и
-     * признаками записи текущего пользователя. Поиск/фильтры/пагинация —
+     * признаками записи текущего пользователя. У платформенного курса без
+     * плана plane_schedule_id/date_from равны null. Поиск/фильтры/пагинация —
      * в том же формате, что у index().
      *
      * Метод назван snake_case, потому что так на него ссылается маршрут
@@ -156,15 +160,44 @@ final readonly class CoursesController
         ]);
     }
 
-    public function show(int $courseId): JsonResponse
+    public function show(Request $request, int $courseId): JsonResponse
     {
         $viewer = $this->contextResolver->resolve();
         $course = $this->findCourseOrFail($courseId);
 
         $this->assertCanView($viewer, $course);
 
+        $resource = $this->courseResource($course);
+        $user = $request->user();
+
+        // Ученик (и родитель) не должен видеть в составе курса уроки,
+        // по которым ещё нет learn даже в виде превью.
+        if ($user !== null) {
+            $roles = $user->getRoleNames()->all();
+            $isOwner = $course->userId()?->value === (int) $user->id;
+
+            if (!$this->lessonContentAccess->isStaff($roles)
+                && ($this->lessonContentAccess->isStudent($roles) || !$isOwner)
+            ) {
+                $lessonIds = [];
+                foreach ($course->themes() as $theme) {
+                    foreach ($theme->lessons() as $lesson) {
+                        $lessonIds[] = $lesson->lessonId()->value;
+                    }
+                }
+
+                $resource = $resource->withVisibleLessonIds(
+                    $this->lessonContentAccess->accessibleLessonIds(
+                        (int) $user->id,
+                        $roles,
+                        $lessonIds,
+                    ),
+                );
+            }
+        }
+
         return response()->json([
-            ...$this->courseResource($course)->resolve(request()),
+            ...$resource->resolve($request),
             'can' => $this->permissions($viewer, $course),
         ]);
     }
@@ -186,6 +219,9 @@ final readonly class CoursesController
             'tax_id' => ['nullable', 'integer'],
             // null = системный курс (только admin); отсутствие ключа = себе.
             'user_id' => ['nullable', 'integer'],
+            // Метку platform ставит только admin / пользователь с ролью
+            // platform; проверка — в CreateCourseAction.
+            'platform' => ['sometimes', 'boolean'],
         ]);
 
         $viewer = $this->contextResolver->resolve();
@@ -204,6 +240,7 @@ final readonly class CoursesController
             locale: new Locale($validated['locale']),
             thresholdMultiplier: new ThresholdMultiplier((float) $validated['threshold_multipler']),
             taxId: isset($validated['tax_id']) ? new TaxonomyId((int) $validated['tax_id']) : null,
+            platform: (bool) ($validated['platform'] ?? false),
         );
 
         // JSON_PRESERVE_ZERO_FRACTION: дробные значения должны оставаться
@@ -221,6 +258,8 @@ final readonly class CoursesController
             'tax_id' => ['sometimes', 'nullable', 'integer'],
             // Опубликованный курс правится только снятием публикации.
             'published' => ['sometimes', 'boolean'],
+            // Метка платформенного курса: только admin / роль platform.
+            'platform' => ['sometimes', 'boolean'],
             // Состав: полное состояние. Пустой массив — удалить все темы.
             'themes' => ['sometimes', 'array'],
             'themes.*.id' => ['nullable', 'integer'],
@@ -245,6 +284,9 @@ final readonly class CoursesController
             changeTaxonomy: $request->has('tax_id'),
             published: array_key_exists('published', $validated)
                 ? (bool) $validated['published']
+                : null,
+            platform: array_key_exists('platform', $validated)
+                ? (bool) $validated['platform']
                 : null,
             themes: array_key_exists('themes', $validated)
                 ? array_map(
@@ -357,6 +399,7 @@ final readonly class CoursesController
             'edit' => $viewer->canEdit($course->userId()),
             'delete' => $viewer->canEdit($course->userId()),
             'see_progress' => $seesProgress,
+            'manage_platform' => $viewer->canManagePlatform(),
         ];
     }
 }

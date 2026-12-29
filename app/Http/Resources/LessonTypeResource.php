@@ -20,6 +20,7 @@ class LessonTypeResource extends JsonResource
         return [
             'id' => $this->id,
             'code' => $this->code,
+            'kind' => $this->kind->value,
             'title' => $this->title,
             'description' => $this->description,
             'color' => $this->color,

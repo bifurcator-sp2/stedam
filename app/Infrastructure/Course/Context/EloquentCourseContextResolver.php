@@ -57,17 +57,22 @@ final readonly class EloquentCourseContextResolver
 
         $userId = new UserId((int) $user->id);
         $role = $this->roleOf($user);
+        $canManagePlatform = $this->canManagePlatform($user);
 
         return match ($role) {
             CourseViewerRole::Admin => CourseViewerContext::admin($userId),
-            CourseViewerRole::Methodologist => CourseViewerContext::methodologist($userId),
-            CourseViewerRole::Headteacher => CourseViewerContext::headteacher($userId),
-            CourseViewerRole::Teacher => CourseViewerContext::teacher($userId),
+            CourseViewerRole::Methodologist => CourseViewerContext::methodologist($userId, $canManagePlatform),
+            CourseViewerRole::Headteacher => CourseViewerContext::headteacher($userId, $canManagePlatform),
+            CourseViewerRole::Teacher => CourseViewerContext::teacher($userId, $canManagePlatform),
             // Родитель видит курсы, назначенные его детям, поэтому дети
             // загружаются сразу: контекст остаётся чистой проверкой по данным,
             // без походов в БД из Application-слоя.
-            CourseViewerRole::Parent => CourseViewerContext::parent($userId, $this->childStudentIds($userId->value)),
-            CourseViewerRole::Student => CourseViewerContext::student($userId),
+            CourseViewerRole::Parent => CourseViewerContext::parent(
+                $userId,
+                $this->childStudentIds($userId->value),
+                $canManagePlatform,
+            ),
+            CourseViewerRole::Student => CourseViewerContext::student($userId, $canManagePlatform),
             CourseViewerRole::Guest => CourseViewerContext::guest(),
         };
     }
@@ -95,11 +100,7 @@ final readonly class EloquentCourseContextResolver
 
     private function roleOf(User $user): CourseViewerRole
     {
-        // Spatie-роли: $user->getRoleNames() возвращает коллекцию строк.
-        // Проверяем осторожно: метод есть только при подключённом трейте.
-        $names = method_exists($user, 'getRoleNames')
-            ? $user->getRoleNames()->map(static fn ($name): string => (string) $name)->all()
-            : [];
+        $names = $this->roleNames($user);
 
         foreach (self::ROLE_MAP as [$role, $aliases]) {
             foreach ($aliases as $alias) {
@@ -110,5 +111,37 @@ final readonly class EloquentCourseContextResolver
         }
 
         return CourseViewerRole::Student;
+    }
+
+    /**
+     * Роль platform и admin (с алиасами) дают право ставить/снимать
+     * метку platform у курса. Остальные роли этого не могут.
+     */
+    private function canManagePlatform(User $user): bool
+    {
+        $names = $this->roleNames($user);
+
+        foreach (['admin', 'super_admin', 'administrator', 'platform'] as $alias) {
+            if (in_array($alias, $names, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Spatie-роли: $user->getRoleNames() возвращает коллекцию строк.
+     * Проверяем осторожно: метод есть только при подключённом трейте.
+     *
+     * @return list<string>
+     */
+    private function roleNames(User $user): array
+    {
+        if (!method_exists($user, 'getRoleNames')) {
+            return [];
+        }
+
+        return $user->getRoleNames()->map(static fn ($name): string => (string) $name)->all();
     }
 }

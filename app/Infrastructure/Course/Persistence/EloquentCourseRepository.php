@@ -267,6 +267,7 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
                 ? null
                 : DateTimeImmutable::createFromInterface($model->updated_at),
             published: (bool) $model->published,
+            platform: (bool) $model->platform,
         );
     }
 
@@ -308,6 +309,7 @@ final readonly class EloquentCourseRepository implements CourseRepositoryInterfa
         $model->threshold_multipler = $course->thresholdMultiplier()->value;
         $model->tax_id = $course->taxId()?->value;
         $model->published = $course->isPublished();
+        $model->platform = $course->isPlatform();
         $model->save();
 
         return $model;

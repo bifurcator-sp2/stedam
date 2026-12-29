@@ -24,6 +24,9 @@
 4. **DB-уведомление `studentGradedLearn`** — ученику, когда преподаватель
    выставил итоговую оценку (`POST /learns/{learn}/grade`); на него также
    автоматически уходит push `NewNotifications` (см. §2.10).
+5. **Уведомление `CourseDone`** — ученику, когда он перевёл в `done`
+   последний урок курса (все уроки курса в `done`/`graded`): database,
+   mail и браузерный push с типом `CourseDone` (см. §2.11).
 
 ---
 
@@ -553,6 +556,39 @@ Payload (`data` уведомления):
 | `app/Enums/NotificationType.php` | FQCN → `studentGradedLearn` + перевод |
 | `lang/ru/notifications.php`, `lang/en/notifications.php` | подпись типа |
 | `tests/Feature/Notifications/StudentGradedLearnNotificationTest.php` | тесты уведомления и авто-push |
+
+### 2.11 Уведомление `CourseDone` при прохождении последнего урока курса
+
+Событие `LearnDone` (переход прохождения в `done`) запускает
+`App\Listeners\Course\SendCourseDoneNotification`. Если у ученика есть
+прохождения в `done`/`graded` по всем урокам курса, ему отправляется
+`App\Notifications\Courses\CourseDoneNotification`:
+
+- каналы `database` и `mail`; браузерный push уходит автоматически через
+  `NotificationSent`;
+- собственный push-тип **`CourseDone`** (метод `toWebPush()`) вместо
+  стандартного `NewNotifications`;
+- payload (`data`) содержит расшифровки токенов:
+
+```json
+{
+  "title": "Курс пройден",
+  "text": "Вы прошли курс $course в домене $domain",
+  "course": { "id": 3, "title": "Основы Python" },
+  "domain": { "id": 1, "title": "Школа" }
+}
+```
+
+API отдаёт короткое имя типа **`CourseDone`**; фронт по `course` и
+`domain` строит ссылку на достижение.
+
+| файл | роль |
+|---|---|
+| `app/Notifications/Courses/CourseDoneNotification.php` | payload с токенами, каналы database+mail, push-тип CourseDone |
+| `app/Listeners/Course/SendCourseDoneNotification.php` | проверка «все уроки курса в done/graded» и отправка |
+| `app/Models/LearnDomain.php` | `LearnDomain::token()` → `{id, title}` для `$domain` |
+| `app/Listeners/Notifications/SendBrowserPushForDatabaseNotifications.php` | поддержка `toWebPush()` у уведомлений |
+| `tests/Feature/Notifications/CourseDoneNotificationTest.php` | тесты уведомления и push |
 
 ---
 

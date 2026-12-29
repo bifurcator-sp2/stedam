@@ -44,6 +44,11 @@ final class InvalidPlan extends DomainException
         return new self("Course {$courseId} is not published or does not exist");
     }
 
+    public static function startDateInPast(): self
+    {
+        return new self('Start date of a platform course plan cannot be before today');
+    }
+
     public static function overlappingSameObject(int $domainId, string $object, int $objectId): self
     {
         return new self(

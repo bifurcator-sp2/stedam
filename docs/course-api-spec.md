@@ -13,7 +13,8 @@ Bearer-токен), все маршруты ниже требуют автори
 > (`docs/scheduler-api-spec.md` §2–§3); `/api/courses` для ученика/родителя
 > определяет доступ по активным `plane_schedules_users`. `/api/courses/student-courses`
 > — каталог экземпляров опубликованных курсов из расписаний публичных
-> (`group.teacher`) доменов преподавателей, см. §2.1.1.
+> (`group.teacher`) доменов преподавателей и опубликованных платформенных
+> курсов, см. §2.1.1.
 > Разделы §1.3, §2.8 и §2.9 настоящего документа сохранены как исторический
 > контекст и не являются действующим контрактом.
 
@@ -160,6 +161,7 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
   "threshold_multipler": 1.0,
   "tax_id": 31,
   "published": false,
+  "platform": false,
   "updated_at": "2025-01-15T10:30:00+00:00",
   "lessons_count": 7,
   "themes": [
@@ -194,6 +196,7 @@ Query-параметры: `page` (1-based), `per_page` (по умолчанию 
 | `threshold_multipler` | float | множитель базового порога типа урока (§0.6), дефолт `1.0` |
 | `tax_id` | int \| null | узел таксономии |
 | `published` | bool | опубликован ли курс |
+| `platform` | bool | платформенный курс: ученик может добавить его в расписание личного домена (`POST /api/plane-schedules/self-enroll`). Ставится/снимается только `admin` и ролью `platform` |
 | `updated_at` | string \| null | ISO-8601 |
 | `lessons_count` | int | всего уроков в курсе |
 | `themes` | array | пустой — если запрос без состава |
@@ -299,7 +302,8 @@ count — фронт должен терпеть `null`.
     "edit": true,
     "delete": true,
     "assign": true,
-    "see_progress": true
+    "see_progress": true,
+    "manage_platform": false
   }
 }
 ```
@@ -357,21 +361,33 @@ GET /api/courses/student-courses
 Права: любой авторизованный пользователь. Роль не ограничивает выборку: в
 ней всегда только публичный каталог, а не «свои» курсы пользователя.
 
-В выборку попадают **опубликованные** курсы, для которых существует
-неудалённая запись `plane_schedules` с `object = 'course'`,
-`object_id = courses.id` в `group.teacher`-домене, причём `date_to` плана
-ещё не наступил относительно текущего момента (сравнение выполняется с
-учётом часового пояса домена плана: `learn_domains.timezone`). Один курс
-может идти несколькими планами (в разных доменах или с разными датами) —
-каждый план даёт отдельную строку ответа. Планы личных доменов, других
-типов доменов, удалённые планы/курсы и завершённые планы не попадают.
+В выборку попадают:
+
+1. **Экземпляры планов** — опубликованные курсы, для которых существует
+   неудалённая запись `plane_schedules` с `object = 'course'`,
+   `object_id = courses.id` в `group.teacher`-домене, причём `date_to` плана
+   ещё не наступил относительно текущего момента (сравнение выполняется с
+   учётом часового пояса домена плана: `learn_domains.timezone`). Один курс
+   может идти несколькими планами (в разных доменах или с разными датами) —
+   каждый план даёт отдельную строку ответа.
+2. **Опубликованные платформенные курсы** (`courses.platform = true`), для
+   которых нет действующего плана из п. 1. Такой курс ученик может сам
+   добавить в личное расписание (`POST /api/plane-schedules/self-enroll`),
+   поэтому он тоже показывается в каталоге — одной строкой на курс. Если у
+   платформенного курса есть действующий публичный план, он не дублируется:
+   строка этого плана отдаётся с `platform: true`.
+
+Планы личных доменов, других типов доменов, удалённые планы/курсы,
+черновики, завершённые планы и платформенные курсы без публикации не
+попадают.
 
 Query-параметры — как у `GET /api/courses` (§2.1): `tax_id` (узел
 таксономии с потомками, фильтр по `courses.tax_id`), `search` (подстрока
 без учёта регистра по названию/описанию курса), `page`, `per_page`
 (1..100, по умолчанию 20). Ответ — `data` + `meta` в формате §0.2.
 
-Элемент `data` — экземпляр курса в плане (`CoursePlanItem`):
+Элемент `data` — экземпляр курса в плане или платформенный курс
+(`CoursePlanItem`):
 
 ```json
 {
@@ -380,6 +396,7 @@ Query-параметры — как у `GET /api/courses` (§2.1): `tax_id` (у�
   "course_id": 42,
   "title": "Основы Python",
   "description": "Курс для 8 класса",
+  "platform": false,
   "date_from": "2026-12-18T08:00:00+00:00",
   "teacher_id": 5,
   "teacher": {
@@ -400,30 +417,44 @@ Query-параметры — как у `GET /api/courses` (§2.1): `tax_id` (у�
 }
 ```
 
+Для платформенного курса без плана `id`, `plane_schedule_id` и `date_from`
+равны `null`, `teacher_id`/`teacher` — автор курса
+(`courses.user_id`), `has_pending_request` — `false`.
+
 | Поле | Тип | Смысл |
 |------|-----|-------|
-| `id`, `plane_schedule_id` | int | id экземпляра плана (`plane_schedules.id`) |
+| `id`, `plane_schedule_id` | int \| null | id экземпляра плана (`plane_schedules.id`); `null` — платформенный курс без плана |
 | `course_id` | int | id курса (`courses.id`) |
 | `title` | string | название курса |
 | `description` | string | описание курса |
-| `date_from` | string | дата/время начала плана (ISO-8601, UTC) |
-| `teacher_id` | int \| null | `plane_schedules.teacher_id` |
+| `platform` | bool | платформенный курс (`courses.platform`) |
+| `date_from` | string \| null | дата/время начала плана (ISO-8601, UTC); `null` — платформенный курс без плана |
+| `teacher_id` | int \| null | `plane_schedules.teacher_id`; для платформенного курса без плана — `courses.user_id` |
 | `teacher` | object \| null | преподаватель: `id`, `full_name` (ФИО из `user_data`, фолбэк — `users.name`), `city` (город из `user_data.city`); `null`, если `teacher_id` не задан |
 | `lessons_count` | int | количество уроков курса |
 | `weight` | float \| null | вес узла таксономии курса (`taxonomies.weight`), `null` — курс без таксономии |
 | `tax_id` | int \| null | узел таксономии курса |
 | `breadcrumbs` | array | путь таксономии от корня к `tax_id`: элементы `{id, title}`; пустой массив, если таксономии нет |
-| `is_enrolled` | bool | текущий пользователь записан на этот экземпляр плана (активная запись `plane_schedules_users`) |
+| `is_enrolled` | bool | текущий пользователь записан на этот экземпляр плана (активная запись `plane_schedules_users`); для платформенного курса без плана — есть активная запись на любой неудалённый план этого курса |
 | `was_enrolled` | bool | у пользователя когда-либо была запись на этот курс по `course_id` (любой `plane_schedules_users` для `plane_schedules` с `object='course'` и `object_id=course_id`, включая исторические/удалённые) |
-| `has_pending_request` | bool | у пользователя есть активная заявка `StudentToPlaneSchedule` именно на этот `plane_schedule_id` (статус `created`/`pending`/`approved`); `false` для `rejected`/`done`/`error` |
+| `has_pending_request` | bool | у пользователя есть активная заявка `StudentToPlaneSchedule` именно на этот `plane_schedule_id` (статус `created`/`pending`/`approved`); `false` для `rejected`/`done`/`error`, а также для платформенного курса без плана |
 
-Порядок — по `plane_schedules.updated_at DESC, plane_schedules.id DESC`.
+Порядок — по дате обновления источника по убыванию: для экземпляров планов
+`plane_schedules.updated_at DESC, plane_schedules.id DESC`, для
+платформенных курсов без плана — `courses.updated_at DESC, courses.id DESC`;
+строки двух источников сортируются вместе.
 Если записей нет — `data: []`, `meta.has_more_pages: false`,
 `from`/`to`: `null`. Ошибки валидации query — `422`.
 
 #### Запрос на запись на экземпляр плана (для фронтенда)
 
-Из карточки списка берётся `plane_schedule_id`. Действие —
+Для платформенного курса без плана (`plane_schedule_id = null`) карточка
+добавляется в личное расписание через `POST /api/plane-schedules/self-enroll`
+(§2.3 `docs/scheduler-api-spec.md`): запрос содержит `course_id` и желаемую
+`date_from` (не раньше сегодняшнего дня в часовом поясе personal-домена;
+сегодняшняя дата допустима и без свободных слотов на сегодня).
+
+Для экземпляра плана из карточки списка берётся `plane_schedule_id`. Действие —
 RequestedAction `StudentToPlaneSchedule` (см. `docs/RequestedActions/requested-actions.md`
 §3.16): ученик просит преподавателя записать его на этот экземпляр плана.
 Перед показом кнопки записи проверяйте `has_pending_request` элемента списка:
@@ -511,6 +542,7 @@ POST /api/courses
 | `threshold_multipler` | **да** | number, `> 0`; множитель базового порога типа (§0.6) |
 | `tax_id` | нет | int, существует в таксономии |
 | `user_id` | нет | int \| null; **опускать = создать себе**; `null` = системный (только admin) |
+| `platform` | нет | bool, по умолчанию `false`; задать `true` может только `admin` / роль `platform` |
 
 Ответ `201`: полный `Course` (темы пустые — состав добавляется правкой курса,
 см. 2.6). Форма ответа идентична `GET` (§2.2) и
@@ -527,6 +559,9 @@ PATCH /api/courses/{course_id}
 ```
 
 Права: `canEdit` — только автор курса; системный — только `admin`.
+Исключение — поле `platform`: его меняет только `admin` или пользователь с
+ролью `platform` (в том числе у чужого курса). Автор без этой роли получает
+`403 course_access_denied`.
 
 Тело (все поля необязательные; отсутствие = «не менять»):
 
@@ -548,6 +583,7 @@ PATCH /api/courses/{course_id}
 | `threshold_multipler` | number, `> 0`; отсутствие ключа = «не менять» (§0.6) |
 | `tax_id` | смена запрещена у непустого курса → `422 course_taxonomy_change_denied`; уроки должны лежать в целевой ветке |
 | `published` | bool, необязательное; см. правила публикации ниже |
+| `platform` | bool; только `admin` / роль `platform`. Метка не является содержимым курса и меняется даже у опубликованного курса |
 | `themes` | список состава; **единственный способ править темы и уроки** (§2.6) |
 
 Ответ `200`: полный `Course`. Форма ответа идентична `GET` (§2.2) и
@@ -566,7 +602,8 @@ PATCH /api/courses/{course_id}
 - **`published: true` на уже опубликованном курсе** — допустимо, ничего не
   меняет.
 - **Любая правка опубликованного курса без `published: false`** →
-  `422 course_is_published_edit`.
+  `422 course_is_published_edit`. Исключение — привилегированная метка
+  `platform`: она меняется и у опубликованного курса.
 
 | Действие | Запрос |
 |----------|--------|
@@ -780,7 +817,10 @@ POST /api/courses/{course_id}/recalculate
 | `parent` | назначенные детям | — | — | — | — | — | детей |
 
 Ключевое: «вижу все» ≠ «правлю все». Управлять курсом может **только
-его автор** (или `admin` для системных).
+его автор** (или `admin` для системных). Метку `platform` дополнительно
+ставят/снимают `admin` и роль `platform` — в том числе у чужого курса; для
+этого в `GET /courses/{id}` есть `can.manage_platform`. Пользователи с ролью
+`platform` видят в листинге все курсы.
 
 Системные курсы (`user_id = null`): `student` и `parent` видят их только
 при назначении — и в списке, и в детальном GET. Без назначения системный

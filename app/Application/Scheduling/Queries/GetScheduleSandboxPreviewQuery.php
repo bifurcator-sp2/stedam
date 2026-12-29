@@ -142,7 +142,7 @@ final readonly class GetScheduleSandboxPreviewQuery
             $manualWeights = [];
             if ($manualEntries !== []) {
                 $lessonIds = $object->isCourse()
-                    ? $this->catalog->publishedLessonIds($object->objectId)
+                    ? $this->catalog->publishedScheduledLessonIds($object->objectId)
                     : null;
                 if ($lessonIds !== null && $lessonIds !== [] && $this->lessonWeights !== null) {
                     $rawWeights = $this->lessonWeights->weightsFor($lessonIds);

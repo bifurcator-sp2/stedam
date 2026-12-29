@@ -43,6 +43,7 @@ final readonly class ChangePlanRulesAction
         private DomainRescheduler $rescheduler,
         private ScheduleNotifier $notifier,
         private ScheduleConflictMonitor $conflicts,
+        private AnalyzeUserScheduleConflictsAction $conflictAnalysis,
         private TransactionManagerInterface $transaction,
         private Clock $clock,
     ) {}
@@ -98,6 +99,10 @@ final readonly class ChangePlanRulesAction
         });
 
         $this->notifyChanged($result['domain'], $result['changed']);
+
+        if ($result['domain']->isPersonal()) {
+            $this->conflictAnalysis->execute($result['domain']->userId());
+        }
 
         return $this->plans->findById($planId)
             ?? throw PlaneScheduleNotFound::withId($planId->value);

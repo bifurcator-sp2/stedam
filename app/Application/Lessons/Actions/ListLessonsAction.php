@@ -28,11 +28,21 @@ final readonly class ListLessonsAction
 
     /**
      * @param array<string, mixed> $input query-параметры запроса
+     * @param list<int>|null $learnedByUserIds ограничить уроки теми, по которым
+     *                                           есть неархивный learn у кого-то из перечисленных
      * @return PaginatedResult<\App\Models\Lesson>
      */
-    public function paginate(array $input, int $page, int $perPage): PaginatedResult
-    {
-        return $this->lessons->paginate(self::buildFilter($input), $page, $perPage);
+    public function paginate(
+        array $input,
+        int $page,
+        int $perPage,
+        ?array $learnedByUserIds = null,
+    ): PaginatedResult {
+        return $this->lessons->paginate(
+            self::buildFilter($input, $learnedByUserIds),
+            $page,
+            $perPage,
+        );
     }
 
     /**
@@ -46,8 +56,9 @@ final readonly class ListLessonsAction
 
     /**
      * @param array<string, mixed> $input
+     * @param list<int>|null $learnedByUserIds
      */
-    private static function buildFilter(array $input): LessonListFilter
+    private static function buildFilter(array $input, ?array $learnedByUserIds = null): LessonListFilter
     {
         $taxId = (int) ($input['tax'] ?? 0);
         $ownerId = (int) ($input['user_id'] ?? 0);
@@ -57,6 +68,7 @@ final readonly class ListLessonsAction
             search: self::buildSearch($input['search'] ?? null),
             ownerId: $ownerId > 0 ? new UserId($ownerId) : null,
             onlyPublished: filter_var($input['only_published'] ?? false, FILTER_VALIDATE_BOOL),
+            learnedByUserIds: $learnedByUserIds,
         );
     }
 

@@ -29,6 +29,44 @@ class UserData extends Model
         'city'       => 'array',
     ];
 
+    /**
+     * Значения настроек профиля по умолчанию (user_data.settings).
+     *
+     * @var array<string, mixed>
+     */
+    public const DEFAULT_SETTINGS = [
+        'use_global_search_on_desktops' => true,
+    ];
+
+    /**
+     * settings — JSON-настройки профиля с добором значений по умолчанию.
+     *
+     * Колонка nullable, поэтому отсутствующий ключ трактуется как дефолт:
+     * глобальный поиск на десктопе включён, пока пользователь явно не сохранил false.
+     *
+     * @return array<string, mixed>
+     */
+    public function getSettingsAttribute(mixed $value): array
+    {
+        $settings = is_string($value)
+            ? json_decode($value, true)
+            : $value;
+
+        $settings = array_merge(
+            self::DEFAULT_SETTINGS,
+            is_array($settings) ? $settings : [],
+        );
+
+        // null/невалидные значения из старых записей трактуем как дефолт.
+        $settings['use_global_search_on_desktops'] = filter_var(
+            $settings['use_global_search_on_desktops'] ?? true,
+            FILTER_VALIDATE_BOOLEAN,
+            FILTER_NULL_ON_FAILURE,
+        ) ?? self::DEFAULT_SETTINGS['use_global_search_on_desktops'];
+
+        return $settings;
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

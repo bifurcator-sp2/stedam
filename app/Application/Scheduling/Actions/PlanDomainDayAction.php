@@ -6,29 +6,28 @@ namespace App\Application\Scheduling\Actions;
 
 use App\Application\LearningDomains\Ports\LearnDomainRepositoryInterface;
 use App\Application\Scheduling\DTOs\PlanDomainDayResult;
-use App\Application\Scheduling\Ports\LearnSchedulePortInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleRepositoryInterface;
 use App\Application\Scheduling\Ports\PlaneScheduleUserRepositoryInterface;
-use App\Application\Scheduling\Services\DomainScheduleCalculator;
+use App\Application\Scheduling\Services\SequentialLessonMaterializer;
 use App\Application\Shared\Clock;
 use App\Application\Shared\TransactionManagerInterface;
-use App\Domain\Learn\ValueObjects\LessonId as LearnLessonId;
-use App\Domain\Learn\ValueObjects\UserId as LearnUserId;
 use App\Domain\LearningDomains\Exceptions\LearnDomainNotFound;
 use App\Domain\LearningDomains\ValueObjects\LearnDomainId;
+use App\Domain\LearningDomains\ValueObjects\UserId;
 use App\Domain\Scheduling\ValueObjects\LocalDate;
-use App\Domain\Scheduling\ValueObjects\PlannedLesson;
-use DateTimeImmutable;
 use LogicException;
 
 /**
- * Дневное планирование одного домена (docs/scheduler.md §2.5.4, S5).
+ * Дневное планирование одного домена (docs/scheduler.md §2.5.4).
  *
- * Обрабатывает все локальные дни от следующего после scheduled_date до
- * текущей локальной даты включительно. Для каждого дня берёт рассчитанные
- * вхождения всех активных планов домена и идемпотентно материализует
- * scheduled Learns для записанных учеников. Маркер scheduled_date
- * выставляется только после полного успеха — внутри той же транзакции.
+ * После перехода на последовательную выдачу learns крон больше не выдает
+ * уроки «на дату»: он лишь довыдаёт каждому записанному ученику текущий
+ * открытый блок (задания и следующее занятие), если его ещё нет. Это
+ * страховка/догон после прохождения занятия: штатно следующий блок выдаёт
+ * слушатель LearnStatusChanged.
+ *
+ * Маркер scheduled_date по-прежнему выставляется только после полного
+ * успеха — внутри той же транзакции.
  */
 final readonly class PlanDomainDayAction
 {
@@ -36,8 +35,7 @@ final readonly class PlanDomainDayAction
         private LearnDomainRepositoryInterface $domains,
         private PlaneScheduleRepositoryInterface $plans,
         private PlaneScheduleUserRepositoryInterface $enrollments,
-        private DomainScheduleCalculator $calculator,
-        private LearnSchedulePortInterface $learns,
+        private SequentialLessonMaterializer $materializer,
         private TransactionManagerInterface $transaction,
         private Clock $clock,
     ) {}
@@ -64,60 +62,23 @@ final readonly class PlanDomainDayAction
                 return new PlanDomainDayResult(0);
             }
 
-            $days = [];
+            $days = 0;
             for ($day = $firstDay; !$day->isAfter($today); $day = $day->addDays(1)) {
-                $days[] = $day;
+                $days++;
             }
 
-            $schedules = $this->calculator->planAll($domain);
             $activePlans = $this->plans->listActiveByDomain($domainId);
 
-            /** @var array<int, list<\App\Domain\Scheduling\Entities\PlaneScheduleUser>> $studentsByPlan */
-            $studentsByPlan = [];
             foreach ($activePlans as $plan) {
                 $planId = $plan->id()
                     ?? throw new LogicException('Saved plane schedule must have an id');
-                $studentsByPlan[$planId->value] = $this->enrollments->listActiveByPlan($planId);
-            }
 
-            foreach ($days as $day) {
-                foreach ($activePlans as $plan) {
-                    $planId = $plan->id()
-                        ?? throw new LogicException('Saved plane schedule must have an id');
-                    $planned = $schedules[$planId->value] ?? null;
-
-                    if ($planned === null) {
-                        continue;
-                    }
-
-                    $students = $studentsByPlan[$planId->value] ?? [];
-                    if ($students === []) {
-                        continue;
-                    }
-
-                    $occurrences = array_values(array_filter(
-                        $planned->occurrences(),
-                        static fn (PlannedLesson $occurrence): bool =>
-                            LocalDate::fromDateTime($occurrence->interval->start, $timezone)
-                                ->equals($day),
-                    ));
-
-                    if ($occurrences === []) {
-                        continue;
-                    }
-
-                    foreach ($occurrences as $occurrence) {
-                        foreach ($students as $enrollment) {
-                            $this->learns->schedule(
-                                studentId: new LearnUserId($enrollment->userId()->value),
-                                lessonId: new LearnLessonId($occurrence->lessonId),
-                                learnDomainId: $plan->learnDomainId(),
-                                planeScheduleId: $planId,
-                                scheduledAt: $occurrence->interval->start,
-                                now: $now,
-                            );
-                        }
-                    }
+                foreach ($this->enrollments->listActiveByPlan($planId) as $enrollment) {
+                    $this->materializer->materializeNext(
+                        $plan,
+                        new UserId($enrollment->userId()->value),
+                        $now,
+                    );
                 }
             }
 
@@ -125,7 +86,7 @@ final readonly class PlanDomainDayAction
             // падение выше откатывает транзакцию и не оставляет метку.
             $this->domains->save($domain->markScheduledDate($now));
 
-            return new PlanDomainDayResult(count($days));
+            return new PlanDomainDayResult($days);
         });
     }
 }

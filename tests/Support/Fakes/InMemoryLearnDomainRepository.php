@@ -93,6 +93,21 @@ final class InMemoryLearnDomainRepository implements LearnDomainRepositoryInterf
         return $due;
     }
 
+    public function listUpdatedSince(DateTimeImmutable $since): array
+    {
+        $domains = array_values(array_filter(
+            $this->domains,
+            static fn (LearnDomain $domain): bool =>
+                $domain->updatedAt()->getTimestamp() > $since->getTimestamp(),
+        ));
+
+        usort($domains, static fn (LearnDomain $a, LearnDomain $b): int =>
+            $a->id()?->value <=> $b->id()?->value
+        );
+
+        return $domains;
+    }
+
     public function lockById(LearnDomainId $id): ?LearnDomain
     {
         return $this->findById($id);
@@ -118,6 +133,20 @@ final class InMemoryLearnDomainRepository implements LearnDomainRepositoryInterf
         $this->domains[$domain->id()->value] = $domain;
 
         return $domain;
+    }
+
+    public function saveConflicts(LearnDomain $domain): LearnDomain
+    {
+        $id = $domain->id();
+
+        if ($id === null || !isset($this->domains[$id->value])) {
+            throw LearnDomainNotFound::withId($id?->value ?? 0);
+        }
+
+        $updated = $this->domains[$id->value]->withConflicts($domain->conflicts());
+        $this->domains[$id->value] = $updated;
+
+        return $updated;
     }
 
     public function delete(LearnDomainId $id): void

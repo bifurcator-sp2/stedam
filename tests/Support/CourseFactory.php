@@ -15,6 +15,7 @@ use App\Domain\Course\ValueObjects\LessonId;
 use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
+use App\Domain\Course\ValueObjects\UserId;
 
 /**
  * Доменный курс для in-memory тестов Scheduling (прогресс плана).
@@ -31,6 +32,8 @@ final class CourseFactory
         int $courseId,
         array $lessonIds,
         bool $published = true,
+        bool $platform = false,
+        ?int $userId = null,
     ): Course {
         $lessons = [];
         foreach (array_values($lessonIds) as $index => $lessonId) {
@@ -42,7 +45,7 @@ final class CourseFactory
 
         return Course::restore(
             id: new CourseId($courseId),
-            userId: null,
+            userId: $userId !== null ? new UserId($userId) : null,
             title: new CourseTitle('Тестовый курс'),
             description: CourseDescription::empty(),
             locale: new Locale('ru'),
@@ -59,6 +62,7 @@ final class CourseFactory
             ],
             updatedAt: null,
             published: $published,
+            platform: $platform,
         );
     }
 }

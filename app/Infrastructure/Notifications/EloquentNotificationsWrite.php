@@ -29,4 +29,30 @@ final class EloquentNotificationsWrite implements NotificationsWriteInterface
             ->whereNull('read_at')
             ->update(['read_at' => now()]);
     }
+
+    public function markAllAsRead(string $notifiableType, int $notifiableId): int
+    {
+        return DB::table('notifications')
+            ->where('notifiable_type', $notifiableType)
+            ->where('notifiable_id', $notifiableId)
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+    }
+
+    public function delete(string $notifiableType, int $notifiableId, string $id): int
+    {
+        return DB::table('notifications')
+            ->where('notifiable_type', $notifiableType)
+            ->where('notifiable_id', $notifiableId)
+            ->where('id', $id)
+            ->delete();
+    }
+
+    public function deleteAll(string $notifiableType, int $notifiableId): int
+    {
+        return DB::table('notifications')
+            ->where('notifiable_type', $notifiableType)
+            ->where('notifiable_id', $notifiableId)
+            ->delete();
+    }
 }

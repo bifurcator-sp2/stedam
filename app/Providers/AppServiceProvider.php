@@ -5,6 +5,8 @@ namespace App\Providers;
 
 use App\Domain\Learn\Events\LearnDone;
 use App\Domain\Learn\Events\LearnGraded;
+use App\Domain\Learn\Events\LearnStatusChanged;
+use App\Listeners\Course\SendCourseDoneNotification;
 use App\Listeners\Learn\SendStudentDoneLearnNotification;
 use App\Listeners\Learn\SendStudentGradedLearnNotification;
 use App\Support\Testing\EnsureTestingDatabase;
@@ -236,6 +238,13 @@ class AppServiceProvider extends ServiceProvider
         // на проверку. Браузерный push к нему добавляет WebPushServiceProvider
         // (слушатель NotificationSent).
         Event::listen(LearnDone::class, SendStudentDoneLearnNotification::class);
+
+        // Уведомление ученику CourseDone, когда он завершил последний урок
+        // курса (все уроки курса в done/graded): database + mail + push.
+        // Оба события приходят на один переход в done — слушатель сам
+        // гарантирует однократную обработку перехода.
+        Event::listen(LearnStatusChanged::class, SendCourseDoneNotification::class);
+        Event::listen(LearnDone::class, SendCourseDoneNotification::class);
 
         // Уведомление ученику об итоговой отметке (database + авто-push).
         Event::listen(LearnGraded::class, SendStudentGradedLearnNotification::class);

@@ -6,6 +6,7 @@ namespace App\Infrastructure\Persistence\Queries;
 
 use App\Application\Lessons\DTOs\LessonTypeOption;
 use App\Application\Lessons\Ports\LessonTypeQueryInterface;
+use App\Domain\Lessons\Enums\LessonTypeKind;
 use App\Models\LessonType;
 
 /**
@@ -43,6 +44,17 @@ final class EloquentLessonTypeQuery implements LessonTypeQueryInterface
         return $type === null ? null : $this->toOption($type);
     }
 
+    public function kindsByCode(): array
+    {
+        $result = [];
+
+        foreach (LessonType::query()->get(['code', 'kind']) as $type) {
+            $result[(string) $type->code] = $type->kind;
+        }
+
+        return $result;
+    }
+
     private function toOption(LessonType $type): LessonTypeOption
     {
         $locale = app()->getLocale();
@@ -54,6 +66,7 @@ final class EloquentLessonTypeQuery implements LessonTypeQueryInterface
         return new LessonTypeOption(
             id: (int) $type->id,
             code: $type->code,
+            kind: $type->kind,
             title: $translation?->title,
             description: $translation?->description,
             color: $type->color,
