@@ -355,6 +355,7 @@ Route::middleware('auth:sanctum')->prefix('schedule')->group(function () {
     $c = ScheduleController::class;
 
     Route::get('/matrix', [$c, 'matrix'])->name('api.schedule.matrix');
+    Route::get('/today', [$c, 'today'])->name('api.schedule.today');
     Route::get('/holiday-sets', [$c, 'holidaySets'])->name('api.schedule.holiday-sets');
     Route::get('/holidays', [$c, 'holidaySets'])->name('api.schedule.holidays');
     Route::get('/domain-templates', [$c, 'domainTemplates'])->name('api.schedule.domain-templates');
