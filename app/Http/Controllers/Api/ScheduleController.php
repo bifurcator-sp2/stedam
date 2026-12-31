@@ -6,9 +6,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Application\LearningDomains\Actions\GetLearnDomainAction;
 use App\Application\LearningDomains\Ports\DomainAccessPortInterface;
+use App\Application\Learn\Actions\GetStudentLearnsAction;
 use App\Application\Learn\Context\ContextResolverInterface;
-use App\Application\Learn\DTOs\TodayLearn;
-use App\Application\Learn\Ports\TodayLearnsQueryInterface;
 use App\Application\Scheduling\Actions\AnalyzeUserScheduleConflictsAction;
 use App\Application\Scheduling\Actions\DetectScheduleConflictsAction;
 use App\Application\Scheduling\DTOs\SandboxCycleOverrides;
@@ -40,25 +39,19 @@ use Illuminate\Validation\ValidationException;
 final class ScheduleController
 {
     /**
-     * GET /api/schedule/today — занятия текущего ученика на сегодня.
+     * GET /api/schedule/today — лента занятий текущего ученика.
      *
-     * Возвращает learns с плановой датой (занятия) по всем доменам
-     * пользователя в одном списке: отсортированы по времени начала
-     * (schedule_date) — сначала более ранние. «Сегодня» определяется в
-     * timezone домена каждого занятия; неархивные записи.
+     * Четыре набора learns по всем доменам с активными записями на курсы:
+     * incoming / outdated / grades / now (не более 10 в каждом), плюс
+     * человекочитаемая метка текущего времени личного домена.
      */
     public function today(
         Request $request,
-        TodayLearnsQueryInterface $query,
+        GetStudentLearnsAction $action,
     ): JsonResponse {
-        $learns = $query->forUser(new LearnUserId((int) $request->user()->id));
-
-        return response()->json([
-            'data' => array_map(
-                static fn (TodayLearn $learn): array => $learn->toArray(),
-                $learns,
-            ),
-        ]);
+        return response()->json(
+            $action->execute(new LearnUserId((int) $request->user()->id))->toArray(),
+        );
     }
 
     /**

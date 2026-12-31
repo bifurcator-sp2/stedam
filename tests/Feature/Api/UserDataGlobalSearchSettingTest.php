@@ -4,9 +4,21 @@ declare(strict_types=1);
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 
 uses(RefreshDatabase::class);
+
+beforeEach(function (): void {
+    config([
+        'file-sets.temp_disk' => 'public',
+        'file-sets.store_disk' => 's3_public',
+        'file-sets.url_resolver' => 's3_public',
+    ]);
+
+    Storage::fake('public');
+    Storage::fake('s3_public');
+});
 
 it('по умолчанию включает глобальный поиск на десктопе', function () {
     $me = User::factory()->create();

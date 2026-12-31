@@ -3,8 +3,10 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Enums\FilePurpose;
 use App\Http\Controllers\Api\RoleController;
 use App\Notifications\ResetPasswordNotification;
+use Bifurcator\FileSets\Concerns\HasFileSets;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -23,7 +25,17 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements FilamentUser
 {
-    use HasApiTokens, HasRoles;
+    use HasApiTokens, HasFileSets, HasRoles;
+
+    /**
+     * Назначения файлов, доступные пользователю.
+     *
+     * @var array<int, FilePurpose>
+     */
+    protected static array $filePurposes = [
+        FilePurpose::Avatar,
+    ];
+
     public function canAccessPanel(Panel $panel): bool
     {
         // В режиме «просмотра от лица» в Filament не пускаем: даже если
@@ -101,6 +113,32 @@ class User extends Authenticatable implements FilamentUser
     public function userData(): HasOne
     {
         return $this->hasOne(UserData::class);
+    }
+
+    /**
+     * Аватар пользователя: полное изображение (до 1024px) и квадратная
+     * иконка 256×256 (thumbnail).
+     *
+     * @return array{url: string, thumbnail: string|null}|null
+     */
+    public function avatar(): ?array
+    {
+        $fileSet = $this->findFileSet(FilePurpose::Avatar);
+
+        if (! $fileSet) {
+            return null;
+        }
+
+        $image = $fileSet->storedImages()[0] ?? null;
+
+        if (! $image) {
+            return null;
+        }
+
+        return [
+            'url' => $image['url'],
+            'thumbnail' => $image['thumbnail'] ?? null,
+        ];
     }
 
     /**

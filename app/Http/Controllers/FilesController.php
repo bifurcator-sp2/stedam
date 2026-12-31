@@ -4,6 +4,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\FilePurpose;
+use App\Models\User;
 use Bifurcator\FileSets\FilesService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -25,6 +26,7 @@ class FilesController extends Controller
         int $modelId,
     ) {
         $class = $this->resolveModelClass($modelName);
+        $this->authorizeTarget($request, $class, $modelId);
         $rules = $this->rulesFor($class);
 
         $maxImages = (int) config('file-sets.max_images', 100);
@@ -67,6 +69,7 @@ class FilesController extends Controller
         ]);
 
         $class = $this->resolveModelClass($modelName);
+        $this->authorizeTarget($request, $class, $modelId);
 
         $result = $this->files->list(
             $class,
@@ -92,6 +95,7 @@ class FilesController extends Controller
         ]);
 
         $class = $this->resolveModelClass($modelName);
+        $this->authorizeTarget($request, $class, $modelId);
 
         $ok = $this->files->deleteTemp(
             $class,
@@ -113,6 +117,27 @@ class FilesController extends Controller
     // ============================================================
     // Хелперы
     // ============================================================
+
+    /**
+     * Аватары — это FileSet модели User. Общий Files API принимает имя
+     * модели строкой, поэтому без проверки чужой пользователь мог бы
+     * удалить аватар другого через DELETE /files/preload/user/{id}.
+     * Для User разрешаем только владельца и администратора.
+     */
+    private function authorizeTarget(Request $request, string $class, int $modelId): void
+    {
+        if ($class !== User::class) {
+            return;
+        }
+
+        $actor = $request->user();
+
+        if ($actor->id === $modelId || $actor->hasRole('admin')) {
+            return;
+        }
+
+        abort(403, 'Forbidden');
+    }
 
     /**
      * Возвращает $fileRules модели или дефолтные.

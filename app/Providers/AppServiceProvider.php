@@ -132,10 +132,11 @@ class AppServiceProvider extends ServiceProvider
             \App\Application\Learn\Ports\ActualLessonGradeQueryInterface::class,
             \App\Infrastructure\Persistence\Queries\EloquentActualLessonGradeQuery::class,
         );
-        // Read-side: занятия ученика на сегодня по всем его доменам.
+        // Read-side: записи learns для лент занятий ученика
+        // (incoming/outdated/grades/now).
         $this->app->bind(
-            \App\Application\Learn\Ports\TodayLearnsQueryInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentTodayLearnsQuery::class,
+            \App\Application\Learn\Ports\StudentLearnRecordsQueryInterface::class,
+            \App\Infrastructure\Persistence\Queries\EloquentStudentLearnRecordsQuery::class,
         );
         $this->app->bind(
             \App\Application\LessonBlocks\Ports\LessonBlockRepositoryInterface::class,

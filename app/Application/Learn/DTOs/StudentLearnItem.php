@@ -8,13 +8,15 @@ use DateTimeImmutable;
 use DateTimeInterface;
 
 /**
- * Занятие ученика, запланированное на текущий локальный день домена.
+ * Занятие ученика в одной из лент расписания (incoming/outdated/grades/now).
  *
- * Проекция строки learns + домена/урока для маршрута «расписание на сегодня».
  * Плановое время — абсолютный момент schedule_date; локальные дата/время
  * считаются в timezone домена (для legacy-строк без домена — в app timezone).
+ * У learns без schedule_date (created) плановые дата/время равны null, а
+ * relative_time считается от status_date/created_at.
+ * pre_grade/grade — значения последней строки learn_grades, если она есть.
  */
-final readonly class TodayLearn
+final readonly class StudentLearnItem
 {
     public function __construct(
         public int $learnId,
@@ -28,9 +30,12 @@ final readonly class TodayLearn
         public ?string $object,
         public ?int $objectId,
         public string $status,
-        public DateTimeImmutable $scheduleDate,
-        public string $localDate,
-        public string $startLocal,
+        public ?float $preGrade,
+        public ?float $grade,
+        public ?DateTimeImmutable $scheduleDate,
+        public ?string $localDate,
+        public ?string $startLocal,
+        public string $relativeTime,
     ) {}
 
     /**
@@ -50,9 +55,12 @@ final readonly class TodayLearn
             'object' => $this->object,
             'object_id' => $this->objectId,
             'status' => $this->status,
-            'schedule_date' => $this->scheduleDate->format(DateTimeInterface::ATOM),
+            'pre_grade' => $this->preGrade,
+            'grade' => $this->grade,
+            'schedule_date' => $this->scheduleDate?->format(DateTimeInterface::ATOM),
             'local_date' => $this->localDate,
             'start_local' => $this->startLocal,
+            'relative_time' => $this->relativeTime,
         ];
     }
 }

@@ -10,7 +10,8 @@
 > - app/Models/UserData.php — `DEFAULT_SETTINGS` и `getSettingsAttribute()`;
 > - tests/Feature/Api/UserDataGlobalSearchSettingTest.php — тесты нового ключа;
 > - tests/Feature/Api/UserDataInkSettingsTest.php — тесты рукописного ввода;
-> - docs/city-resolution-api-spec.md — контракт поля `city` (не входит в `settings`).
+> - docs/city-resolution-api-spec.md — контракт поля `city` (не входит в `settings`);
+> - docs/user-avatar-api-spec.md — аватар пользователя (ключ `avatar` в этом ответе).
 
 ---
 
@@ -96,6 +97,11 @@
 Требует авторизацию (`auth:sanctum`), возвращает профиль текущего
 пользователя. Поле `settings` присутствует всегда и является объектом
 (дефолты добираются accessor-ом модели).
+
+Ключ `avatar` (`{url, thumbnail}` или `null`) описан в
+[`docs/user-avatar-api-spec.md`](user-avatar-api-spec.md). Если аватара
+ещё нет, `GET /api/user-data` автоматически создаст дефолтный
+DiceBear-аватар и вернёт его в этом ключе.
 
 Пример ответа (показаны только поля, относящиеся к настройкам):
 

@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\TaskGenerateController;
 use App\Http\Controllers\Api\TaskResolversCatalogController;
 use App\Http\Controllers\Api\TaxonomyController;
 use App\Http\Controllers\Api\TestsController;
+use App\Http\Controllers\Api\UserAvatarController;
 use App\Http\Controllers\Api\UserDataController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\LoginCodeController;
@@ -114,6 +115,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/user-data', [UserDataController::class, 'update']);
     Route::patch('/user-data', [UserDataController::class, 'update']);
     Route::delete('/user-data', [UserDataController::class, 'destroy']);
+
+    Route::post('/user/avatar', [UserAvatarController::class, 'store'])
+        ->middleware('throttle:files-upload');
+    Route::delete('/user/avatar', [UserAvatarController::class, 'destroy']);
+
+    Route::post('/user/avatar/regenerate', [UserAvatarController::class, 'regenerate'])
+        ->middleware('throttle:files-upload');
+    Route::post('/user/avatar/regenerate-all', [UserAvatarController::class, 'regenerateAll']);
 
     Route::get('/taxonomies/tree', [TaxonomyController::class, 'tree']);
 

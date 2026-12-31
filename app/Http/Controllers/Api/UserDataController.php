@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Application\Cities\DTOs\CityData;
+use App\Files\AvatarResolver;
 use App\Http\Controllers\Controller;
 use App\Models\UserData;
 use Illuminate\Http\JsonResponse;
@@ -12,6 +13,10 @@ use Illuminate\Validation\Rule;
 
 class UserDataController extends Controller
 {
+    public function __construct(
+        private readonly AvatarResolver $avatars,
+    ) {}
+
     /**
      * GET /api/user-data
      * Просмотр профиля. Доступ: владелец или admin.
@@ -296,6 +301,9 @@ class UserDataController extends Controller
             'city' => $userData->city,
             'direction' => $userData->direction,
             'settings' => $userData->settings,
+            'avatar' => $userData->user
+                ? $this->avatars->resolve($userData->user, $userData->gender)
+                : null,
             'country' => $userData->country ? [
                 'id' => $userData->country->id,
                 'iso2' => $userData->country->iso2,
