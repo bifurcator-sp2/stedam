@@ -34,14 +34,16 @@ return [
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
     ],
+    // Legacy: используется только DeepSeekAnswerGrader, который оставлен
+    // на переходный период. Актуальная конфигурация — config/ai.php.
     'deepseek' => [
-        'api_key'  => env('DEEPSEEK_API_KEY'),
+        'api_key' => env('DEEPSEEK_API_KEY'),
         'base_url' => env('DEEPSEEK_API_URL', 'https://api.deepseek.com'),
-        'model'    => env('DEEPSEEK_VISION_MODEL', 'deepseek-v4-flash-vision-exp'),
+        'model' => env('DEEPSEEK_VISION_MODEL', 'deepseek-v4-flash-vision-exp'),
         // Модель reasoning-типа: на размышления тратится больше токенов, чем
         // на сам JSON-ответ. При маленьком лимите ответ приходит пустым
         // (finish_reason=length, content=null) — нужен запас.
         'max_tokens' => env('DEEPSEEK_MAX_TOKENS', 2048),
-        'timeout'    => env('DEEPSEEK_TIMEOUT', 120),
+        'timeout' => env('DEEPSEEK_TIMEOUT', 120),
     ],
 ];

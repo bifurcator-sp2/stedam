@@ -41,7 +41,7 @@ final class CourseServiceProvider extends ServiceProvider
     }
 
     /**
-     * @param class-string $contract
+     * @param  class-string  $contract
      */
     private function bindStrategy(string $contract): void
     {
@@ -52,9 +52,9 @@ final class CourseServiceProvider extends ServiceProvider
             $configKey = config('course.contracts')[$contract] ?? null;
 
             /** @var class-string|null $implementation */
-            $implementation = $configKey === null ? null : config('course.' . $configKey);
+            $implementation = $configKey === null ? null : config('course.'.$configKey);
 
-            if (!is_string($implementation) || $implementation === '') {
+            if (! is_string($implementation) || $implementation === '') {
                 throw new \LogicException(
                     "Course strategy is not configured for {$contract}"
                 );

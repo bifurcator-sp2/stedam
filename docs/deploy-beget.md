@@ -81,7 +81,8 @@ chmod 600 .env
   `https://s3.ru1.storage.beget.cloud/<публичный-бакет>`;
 * `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS` — ваш домен;
 * реквизиты SMTP Beget (`smtp.beget.com:465`, `MAIL_SCHEME=smtps`);
-* `DEEPSEEK_API_KEY`.
+* параметры моделей: `AI_PROVIDER` и ключ выбранного провайдера (например,
+  `DEEPSEEK_API_KEY`); список провайдеров и моделей — в `config/ai.php`.
 
 Пароли пишите без пробелов и символов `$`, `#` — compose использует этот же
 файл для подстановок.

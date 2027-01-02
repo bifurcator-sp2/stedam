@@ -38,7 +38,7 @@ final class FakeLearnQuestionsBuilder implements LearnQuestionsBuilderInterface
     }
 
     /**
-     * @param callable(LearnSeed, LessonId): LearnQuestions $factory
+     * @param  callable(LearnSeed, LessonId): LearnQuestions  $factory
      */
     public function withFactory(callable $factory): self
     {

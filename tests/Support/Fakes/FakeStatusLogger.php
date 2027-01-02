@@ -23,8 +23,8 @@ final class FakeStatusLogger implements StatusLoggerInterface
         ?DateTimeImmutable $scheduleDate = null,
     ): void {
         $this->events[] = [
-            'learnId'    => $learnId->value,
-            'status'     => $status,
+            'learnId' => $learnId->value,
+            'status' => $status,
             'statusDate' => $statusDate,
         ];
     }

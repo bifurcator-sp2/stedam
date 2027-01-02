@@ -99,6 +99,6 @@ final class InMemoryLearnPort implements LearnPortInterface
 
     private function key(UserId $studentId, LessonId $lessonId): string
     {
-        return $studentId->value . ':' . $lessonId->value;
+        return $studentId->value.':'.$lessonId->value;
     }
 }

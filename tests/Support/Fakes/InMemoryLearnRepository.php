@@ -8,6 +8,7 @@ use App\Application\Learn\DTOs\LearnListFilter;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Shared\Pagination\PaginatedResult;
 use App\Domain\Learn\Entities\Learn;
+use App\Domain\Learn\Enums\LearnStatus;
 use App\Domain\Learn\Exceptions\LearnNotFound;
 use App\Domain\Learn\ValueObjects\LearnGradeId;
 use App\Domain\Learn\ValueObjects\LearnId;
@@ -19,6 +20,7 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
 {
     /** @var array<int, Learn> */
     private array $items = [];
+
     private int $nextId = 1;
 
     /**
@@ -34,7 +36,7 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         foreach ($this->items as $learn) {
             if (in_array($learn->userId()->value, $userIds, true)
                 && $learn->lessonId()->value === $lessonId
-                && !$learn->isArchived()
+                && ! $learn->isArchived()
             ) {
                 return true;
             }
@@ -51,7 +53,7 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         foreach ($this->items as $learn) {
             if (in_array($learn->userId()->value, $userIds, true)
                 && isset($allowed[$learn->lessonId()->value])
-                && !$learn->isArchived()
+                && ! $learn->isArchived()
             ) {
                 $result[$learn->lessonId()->value] = true;
             }
@@ -68,8 +70,7 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
                 && $learn->userId()->value === $userId,
         ));
 
-        usort($learns, static fn (Learn $a, Learn $b): int =>
-            $a->id()?->value <=> $b->id()?->value
+        usort($learns, static fn (Learn $a, Learn $b): int => $a->id()?->value <=> $b->id()?->value
         );
 
         return $learns;
@@ -77,13 +78,14 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
 
     /** @var array<int, int> learnId => последний grade id */
     private array $gradeIds = [];
+
     private int $nextGradeId = 1;
 
     public function save(Learn $learn): Learn
     {
         if ($learn->id() === null) {
             $learn = $learn->withId(new LearnId($this->nextId++));
-        } elseif (!isset($this->items[$learn->id()->value])) {
+        } elseif (! isset($this->items[$learn->id()->value])) {
             // Строгий UPDATE: строки нет — доменная ошибка (как в Eloquent-репо).
             throw new LearnNotFound("Learn {$learn->id()->value} not found for update");
         }
@@ -102,7 +104,7 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
 
     public function ensureGradeRow(LearnId $learnId): LearnGradeId
     {
-        if (!isset($this->items[$learnId->value])) {
+        if (! isset($this->items[$learnId->value])) {
             throw new LearnNotFound("Learn {$learnId->value} not found");
         }
 
@@ -141,9 +143,9 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         foreach ($this->items as $id => $learn) {
             $isUnstarted = in_array(
                 $learn->status(),
-                [\App\Domain\Learn\Enums\LearnStatus::Created, \App\Domain\Learn\Enums\LearnStatus::Scheduled],
+                [LearnStatus::Created, LearnStatus::Scheduled],
                 true,
-            ) && $learn->startedAt() === null && !$learn->isArchived();
+            ) && $learn->startedAt() === null && ! $learn->isArchived();
 
             if ($learn->userId()->equals($userId)
                 && $learn->lessonId()->value === $lessonId->value
@@ -165,9 +167,9 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         foreach ($this->items as $id => $learn) {
             $isUnstarted = in_array(
                 $learn->status(),
-                [\App\Domain\Learn\Enums\LearnStatus::Created, \App\Domain\Learn\Enums\LearnStatus::Scheduled],
+                [LearnStatus::Created, LearnStatus::Scheduled],
                 true,
-            ) && $learn->startedAt() === null && !$learn->isArchived();
+            ) && $learn->startedAt() === null && ! $learn->isArchived();
 
             if ($learn->planeScheduleId() === $planeScheduleId && $isUnstarted) {
                 unset($this->items[$id]);
@@ -183,8 +185,8 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         foreach ($this->items as $learn) {
             if ($learn->userId()->equals($userId)
                 && $learn->lessonId()->value === $lessonId->value
-                && !$learn->status()->isTerminal()
-                && !$learn->isArchived() // §14.8: архивное — не «активное»
+                && ! $learn->status()->isTerminal()
+                && ! $learn->isArchived() // §14.8: архивное — не «активное»
             ) {
                 return $learn;
             }
@@ -198,13 +200,12 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         $learns = array_values(array_filter(
             $this->items,
             static fn (Learn $learn): bool => $learn->planeScheduleId() === $planeScheduleId
-                && $learn->status() === \App\Domain\Learn\Enums\LearnStatus::Scheduled
+                && $learn->status() === LearnStatus::Scheduled
                 && $learn->startedAt() === null
-                && !$learn->isArchived(),
+                && ! $learn->isArchived(),
         ));
 
-        usort($learns, static fn (Learn $a, Learn $b): int =>
-            $a->scheduleDate()?->value->getTimestamp() <=> $b->scheduleDate()?->value->getTimestamp()
+        usort($learns, static fn (Learn $a, Learn $b): int => $a->scheduleDate()?->value->getTimestamp() <=> $b->scheduleDate()?->value->getTimestamp()
             ?: $a->id()?->value <=> $b->id()?->value
         );
 
@@ -219,9 +220,9 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
             }
 
             if (in_array($learn->status(), [
-                \App\Domain\Learn\Enums\LearnStatus::InProgress,
-                \App\Domain\Learn\Enums\LearnStatus::Done,
-                \App\Domain\Learn\Enums\LearnStatus::Graded,
+                LearnStatus::InProgress,
+                LearnStatus::Done,
+                LearnStatus::Graded,
             ], true)) {
                 return true;
             }
@@ -241,8 +242,8 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
                 && $learn->lessonId()->value === $lessonId->value
                 && $learn->planeScheduleId() === $planeScheduleId
                 && ($learnDomainId === null || $learn->learnDomainId() === $learnDomainId)
-                && !$learn->status()->isTerminal()
-                && !$learn->isArchived()
+                && ! $learn->status()->isTerminal()
+                && ! $learn->isArchived()
             ) {
                 return $learn;
             }
@@ -262,8 +263,8 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         foreach ($this->items as $learn) {
             if ($learn->userId()->equals($userId)
                 && $learn->lessonId()->value === $lessonId->value
-                && $learn->status() === \App\Domain\Learn\Enums\LearnStatus::Done
-                && !isset($this->gradeIds[$learn->id()->value])
+                && $learn->status() === LearnStatus::Done
+                && ! isset($this->gradeIds[$learn->id()->value])
             ) {
                 return $learn->id();
             }
@@ -288,14 +289,14 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
         $filtered = array_values(array_filter(
             $this->items,
             static function (Learn $learn) use ($visibleUserIds, $filter): bool {
-                if (!in_array($learn->userId()->value, $visibleUserIds, true)) {
+                if (! in_array($learn->userId()->value, $visibleUserIds, true)) {
                     return false;
                 }
-                if (!$filter->includeArchived && $learn->isArchived()) {
+                if (! $filter->includeArchived && $learn->isArchived()) {
                     return false;
                 }
                 if ($filter->statuses !== []
-                    && !in_array($learn->status(), $filter->statuses, true)
+                    && ! in_array($learn->status(), $filter->statuses, true)
                 ) {
                     return false;
                 }
@@ -344,25 +345,25 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
      */
     private function toModel(Learn $learn): LearnModel
     {
-        $model = new LearnModel();
+        $model = new LearnModel;
         $model->forceFill([
-            'id'            => $learn->id()?->value,
-            'user_id'       => $learn->userId()->value,
-            'lesson_id'     => $learn->lessonId()->value,
-            'status'        => $learn->status(),
-            'status_date'   => $learn->statusDate(),
+            'id' => $learn->id()?->value,
+            'user_id' => $learn->userId()->value,
+            'lesson_id' => $learn->lessonId()->value,
+            'status' => $learn->status(),
+            'status_date' => $learn->statusDate(),
             'schedule_date' => $learn->scheduleDate()?->value,
-            'graded_by'     => $learn->gradedBy()?->value,
+            'graded_by' => $learn->gradedBy()?->value,
             'complete_date' => $learn->completedAt(),
-            'archived_at'   => $learn->archivedAt(),
-            'created_at'    => $learn->createdAt(),
+            'archived_at' => $learn->archivedAt(),
+            'created_at' => $learn->createdAt(),
         ]);
 
         return $model;
     }
 
     public function pluckArchivableIds(
-        \App\Domain\Learn\Enums\LearnStatus $status,
+        LearnStatus $status,
         \DateTimeImmutable $cutoff,
         int $limit,
     ): array {
@@ -376,7 +377,7 @@ final class InMemoryLearnRepository implements LearnRepositoryInterface
                 continue;
             }
 
-            $reference = $status === \App\Domain\Learn\Enums\LearnStatus::Graded
+            $reference = $status === LearnStatus::Graded
                 ? ($learn->completedAt() ?? $learn->statusDate())
                 : $learn->createdAt();
 

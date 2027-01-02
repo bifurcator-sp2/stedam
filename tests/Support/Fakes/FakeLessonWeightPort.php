@@ -12,7 +12,7 @@ final class FakeLessonWeightPort implements LessonWeightPortInterface
     private array $weights = [];
 
     /**
-     * @param array<int, float|null> $weights
+     * @param  array<int, float|null>  $weights
      */
     public function setWeights(array $weights): void
     {

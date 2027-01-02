@@ -34,12 +34,11 @@ final class InMemoryPlaneScheduleRepository implements PlaneScheduleRepositoryIn
     {
         $plans = array_values(array_filter(
             $this->plans,
-            static fn (PlaneSchedule $plan): bool => !$plan->isDeleted()
+            static fn (PlaneSchedule $plan): bool => ! $plan->isDeleted()
                 && $plan->learnDomainId()->equals($domainId),
         ));
 
-        usort($plans, static fn (PlaneSchedule $a, PlaneSchedule $b): int =>
-            $a->id()?->value <=> $b->id()?->value
+        usort($plans, static fn (PlaneSchedule $a, PlaneSchedule $b): int => $a->id()?->value <=> $b->id()?->value
         );
 
         return $plans;
@@ -49,12 +48,11 @@ final class InMemoryPlaneScheduleRepository implements PlaneScheduleRepositoryIn
     {
         $plans = array_values(array_filter(
             $this->plans,
-            static fn (PlaneSchedule $plan): bool => !$plan->isDeleted()
+            static fn (PlaneSchedule $plan): bool => ! $plan->isDeleted()
                 && $plan->teacherId()?->equals($teacherId) === true,
         ));
 
-        usort($plans, static fn (PlaneSchedule $a, PlaneSchedule $b): int =>
-            $a->id()?->value <=> $b->id()?->value
+        usort($plans, static fn (PlaneSchedule $a, PlaneSchedule $b): int => $a->id()?->value <=> $b->id()?->value
         );
 
         return $plans;
@@ -81,12 +79,10 @@ final class InMemoryPlaneScheduleRepository implements PlaneScheduleRepositoryIn
     {
         $plans = array_values(array_filter(
             $this->plans,
-            static fn (PlaneSchedule $plan): bool =>
-                $plan->updatedAt()->getTimestamp() > $since->getTimestamp(),
+            static fn (PlaneSchedule $plan): bool => $plan->updatedAt()->getTimestamp() > $since->getTimestamp(),
         ));
 
-        usort($plans, static fn (PlaneSchedule $a, PlaneSchedule $b): int =>
-            $a->id()?->value <=> $b->id()?->value
+        usort($plans, static fn (PlaneSchedule $a, PlaneSchedule $b): int => $a->id()?->value <=> $b->id()?->value
         );
 
         return $plans;
@@ -98,7 +94,7 @@ final class InMemoryPlaneScheduleRepository implements PlaneScheduleRepositoryIn
 
         if ($plan->id() === null) {
             $plan = $plan->withId(new PlaneScheduleId($this->nextId++));
-        } elseif (!isset($this->plans[$plan->id()->value])) {
+        } elseif (! isset($this->plans[$plan->id()->value])) {
             throw PlaneScheduleNotFound::withId($plan->id()->value);
         }
 
@@ -121,7 +117,7 @@ final class InMemoryPlaneScheduleRepository implements PlaneScheduleRepositoryIn
             if ($excludePlanId !== null && $plan->id()?->equals($excludePlanId) === true) {
                 continue;
             }
-            if (!$plan->learnDomainId()->equals($domainId) || !$plan->object()->equals($object)) {
+            if (! $plan->learnDomainId()->equals($domainId) || ! $plan->object()->equals($object)) {
                 continue;
             }
 

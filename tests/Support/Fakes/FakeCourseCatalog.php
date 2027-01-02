@@ -7,7 +7,6 @@ namespace Tests\Support\Fakes;
 use App\Application\Scheduling\DTOs\CourseLessonEntry;
 use App\Application\Scheduling\Ports\CourseCatalogPortInterface;
 use App\Domain\Course\Entities\Course;
-use App\Domain\Lessons\Enums\LessonTypeKind;
 use App\Domain\Course\ValueObjects\CourseDescription;
 use App\Domain\Course\ValueObjects\CourseId;
 use App\Domain\Course\ValueObjects\CourseTitle;
@@ -15,6 +14,7 @@ use App\Domain\Course\ValueObjects\Locale;
 use App\Domain\Course\ValueObjects\NextLessonThreshold;
 use App\Domain\Course\ValueObjects\ThresholdMultiplier;
 use App\Domain\Course\ValueObjects\UserId;
+use App\Domain\Lessons\Enums\LessonTypeKind;
 
 final class FakeCourseCatalog implements CourseCatalogPortInterface
 {
@@ -68,7 +68,7 @@ final class FakeCourseCatalog implements CourseCatalogPortInterface
     }
 
     /**
-     * @param list<int> $lessonIds
+     * @param  list<int>  $lessonIds
      */
     public function addCourse(
         int $courseId,
@@ -151,7 +151,7 @@ final class FakeCourseCatalog implements CourseCatalogPortInterface
 
     public function publishedLessonIds(int $courseId): ?array
     {
-        if (!isset($this->lessonIds[$courseId]) || !($this->published[$courseId] ?? false)) {
+        if (! isset($this->lessonIds[$courseId]) || ! ($this->published[$courseId] ?? false)) {
             return null;
         }
 

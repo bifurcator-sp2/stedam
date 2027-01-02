@@ -1,11 +1,70 @@
 <?php
+
 // app/Providers/AppServiceProvider.php
 
 namespace App\Providers;
 
+use App\Application\Community\Ports\RelationsQueryInterface;
+use App\Application\Learn\Context\ContextResolverInterface;
+use App\Application\Learn\Ports\ActualLessonGradeQueryInterface;
+use App\Application\Learn\Ports\ActualLessonScopeBuilderInterface;
+use App\Application\Learn\Ports\LearnAnswersWriterInterface;
+use App\Application\Learn\Ports\LearnCommentWriterInterface;
+use App\Application\Learn\Ports\LearnQuestionsBuilderInterface;
+use App\Application\Learn\Ports\LearnRepositoryInterface;
+use App\Application\Learn\Ports\LearnTeacherRelationInterface;
+use App\Application\Learn\Ports\LessonRepositoryInterface;
+use App\Application\Learn\Ports\LessonSnapshotAssemblerInterface;
+use App\Application\Learn\Ports\ProcedureResolverPathInterface;
+use App\Application\Learn\Ports\SnapshotReaderInterface;
+use App\Application\Learn\Ports\SnapshotResolverInterface;
+use App\Application\Learn\Ports\StatusLoggerInterface;
+use App\Application\Learn\Ports\StudentLearnRecordsQueryInterface;
+use App\Application\Learn\Ports\TeacherStudentsQueryInterface;
+use App\Application\LessonBlocks\Ports\LessonBlockRepositoryInterface;
+use App\Application\Lessons\Ports\LessonsQueryInterface;
+use App\Application\Lessons\Ports\LessonTypeQueryInterface;
+use App\Application\Notifications\Ports\NotificationsQueryInterface;
+use App\Application\Notifications\Ports\NotificationsWriteInterface;
+use App\Application\Shared\Clock;
+use App\Application\Shared\TransactionManagerInterface;
+use App\Application\Tasks\Ports\TaskRepositoryInterface;
+use App\Application\TasksProc\Ports\ProcTaskRepositoryInterface;
+use App\Application\Users\Ports\UsersQueryInterface;
 use App\Domain\Learn\Events\LearnDone;
 use App\Domain\Learn\Events\LearnGraded;
 use App\Domain\Learn\Events\LearnStatusChanged;
+use App\Infrastructure\Community\Persistence\EloquentRelationsQuery;
+use App\Infrastructure\Learn\DbStatusLogger;
+use App\Infrastructure\Learn\EloquentLearnQuestionsBuilder;
+use App\Infrastructure\Learn\EloquentLessonSnapshotAssembler;
+use App\Infrastructure\Learn\EloquentProcedureResolverPath;
+use App\Infrastructure\Learn\FileStorageSnapshotReader;
+use App\Infrastructure\Learn\HashSnapshotResolver;
+use App\Infrastructure\Learn\S3SnapshotReader;
+use App\Infrastructure\Learn\S3SnapshotResolver;
+use App\Infrastructure\Notifications\EloquentNotificationsWrite;
+use App\Infrastructure\Notifications\RequestedActionNotificationsQuery;
+use App\Infrastructure\Persistence\Context\EloquentContextResolver;
+use App\Infrastructure\Persistence\Queries\EloquentActualLessonGradeQuery;
+use App\Infrastructure\Persistence\Queries\EloquentActualLessonScopeBuilder;
+use App\Infrastructure\Persistence\Queries\EloquentLearnTeacherRelation;
+use App\Infrastructure\Persistence\Queries\EloquentLessonsQuery;
+use App\Infrastructure\Persistence\Queries\EloquentLessonTypeQuery;
+use App\Infrastructure\Persistence\Queries\EloquentNotificationsQuery;
+use App\Infrastructure\Persistence\Queries\EloquentStudentLearnRecordsQuery;
+use App\Infrastructure\Persistence\Queries\EloquentTeacherStudentsQuery;
+use App\Infrastructure\Persistence\Queries\EloquentUsersQuery;
+use App\Infrastructure\Persistence\Repositories\EloquentLearnAnswersWriter;
+use App\Infrastructure\Persistence\Repositories\EloquentLearnCommentWriter;
+use App\Infrastructure\Persistence\Repositories\EloquentLearnRepository;
+use App\Infrastructure\Persistence\Repositories\EloquentLessonAggregateRepository;
+use App\Infrastructure\Persistence\Repositories\EloquentLessonBlockRepository;
+use App\Infrastructure\Persistence\Repositories\EloquentLessonRepository;
+use App\Infrastructure\Persistence\Repositories\EloquentProcTaskRepository;
+use App\Infrastructure\Persistence\Repositories\EloquentTaskRepository;
+use App\Infrastructure\Shared\EloquentTransactionManager;
+use App\Infrastructure\Shared\SystemClock;
 use App\Listeners\Course\SendCourseDoneNotification;
 use App\Listeners\Learn\SendStudentDoneLearnNotification;
 use App\Listeners\Learn\SendStudentGradedLearnNotification;
@@ -13,6 +72,8 @@ use App\Support\Testing\EnsureTestingDatabase;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Filesystem\Factory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
@@ -31,40 +92,40 @@ class AppServiceProvider extends ServiceProvider
 
         // Контекст просмотра прохождений (роли + граф владения).
         $this->app->bind(
-            \App\Application\Learn\Context\ContextResolverInterface::class,
-            \App\Infrastructure\Persistence\Context\EloquentContextResolver::class,
+            ContextResolverInterface::class,
+            EloquentContextResolver::class,
         );
 
         // Время.
         $this->app->bind(
-            \App\Application\Shared\Clock::class,
-            \App\Infrastructure\Shared\SystemClock::class,
+            Clock::class,
+            SystemClock::class,
         );
 
         // Границы транзакций для Application-слоя.
         $this->app->bind(
-            \App\Application\Shared\TransactionManagerInterface::class,
-            \App\Infrastructure\Shared\EloquentTransactionManager::class,
+            TransactionManagerInterface::class,
+            EloquentTransactionManager::class,
         );
 
         // Порты контекста Learn → инфраструктурные реализации.
         $this->app->bind(
-            \App\Application\Learn\Ports\LearnRepositoryInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentLearnRepository::class,
+            LearnRepositoryInterface::class,
+            EloquentLearnRepository::class,
         );
         $this->app->bind(
-            \App\Application\Learn\Ports\LessonRepositoryInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentLessonRepository::class,
+            LessonRepositoryInterface::class,
+            EloquentLessonRepository::class,
         );
         // Запись сырых ответов (штрихи) в learns.answers.
         $this->app->bind(
-            \App\Application\Learn\Ports\LearnAnswersWriterInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentLearnAnswersWriter::class,
+            LearnAnswersWriterInterface::class,
+            EloquentLearnAnswersWriter::class,
         );
         // Запись штрихов-комментариев преподавателя в learns.grader_comment.
         $this->app->bind(
-            \App\Application\Learn\Ports\LearnCommentWriterInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentLearnCommentWriter::class,
+            LearnCommentWriterInterface::class,
+            EloquentLearnCommentWriter::class,
         );
 
         // ===== Домен «уроки и задания» (DDD-слои) =====
@@ -80,107 +141,107 @@ class AppServiceProvider extends ServiceProvider
         // он отвечает только за isPublished(). Не путать.
         $this->app->bind(
             \App\Application\Lessons\Ports\LessonRepositoryInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentLessonAggregateRepository::class,
+            EloquentLessonAggregateRepository::class,
         );
         // Read-side: списки/каталог + PostgreSQL-full-text по урокам.
         $this->app->bind(
-            \App\Application\Lessons\Ports\LessonsQueryInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentLessonsQuery::class,
+            LessonsQueryInterface::class,
+            EloquentLessonsQuery::class,
         );
         // Read-side справочника типов урока (для select'а `type`).
         $this->app->bind(
-            \App\Application\Lessons\Ports\LessonTypeQueryInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentLessonTypeQuery::class,
+            LessonTypeQueryInterface::class,
+            EloquentLessonTypeQuery::class,
         );
         // Read-side контекста Users: постраничный список с поиском и ролями.
         $this->app->bind(
-            \App\Application\Users\Ports\UsersQueryInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentUsersQuery::class,
+            UsersQueryInterface::class,
+            EloquentUsersQuery::class,
         );
         // Read-side контекста Community: агрегаты по графу user_relations.
         $this->app->bind(
-            \App\Application\Community\Ports\RelationsQueryInterface::class,
-            \App\Infrastructure\Community\Persistence\EloquentRelationsQuery::class,
+            RelationsQueryInterface::class,
+            EloquentRelationsQuery::class,
         );
         // Read-side: стандартные (database) уведомления получателя.
         // Через декоратор, который подмешивает в `data` RequestedAction
         // актуальные status/decision/recipient_role; базовое чтение
         // `notifications` — EloquentNotificationsQuery.
         $this->app->bind(
-            \App\Application\Notifications\Ports\NotificationsQueryInterface::class,
-            fn ($app) => new \App\Infrastructure\Notifications\RequestedActionNotificationsQuery(
-                $app->make(\App\Infrastructure\Persistence\Queries\EloquentNotificationsQuery::class),
+            NotificationsQueryInterface::class,
+            fn ($app) => new RequestedActionNotificationsQuery(
+                $app->make(EloquentNotificationsQuery::class),
             ),
         );
         // Write-side: отметка о прочтении стандартных (database) уведомлений.
         $this->app->bind(
-            \App\Application\Notifications\Ports\NotificationsWriteInterface::class,
-            \App\Infrastructure\Notifications\EloquentNotificationsWrite::class,
+            NotificationsWriteInterface::class,
+            EloquentNotificationsWrite::class,
         );
         // Read-side: срез «актуальных уроков» (learns пользователя) по уроку.
         $this->app->bind(
-            \App\Application\Learn\Ports\ActualLessonScopeBuilderInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentActualLessonScopeBuilder::class,
+            ActualLessonScopeBuilderInterface::class,
+            EloquentActualLessonScopeBuilder::class,
         );
         // Read-side: прямая связь «учитель → ученик» по графу user_relations.
         $this->app->bind(
-            \App\Application\Learn\Ports\LearnTeacherRelationInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentLearnTeacherRelation::class,
+            LearnTeacherRelationInterface::class,
+            EloquentLearnTeacherRelation::class,
         );
         // Read-side: последняя оценка по уроку для пользователя (срез grades).
         $this->app->bind(
-            \App\Application\Learn\Ports\ActualLessonGradeQueryInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentActualLessonGradeQuery::class,
+            ActualLessonGradeQueryInterface::class,
+            EloquentActualLessonGradeQuery::class,
         );
         // Read-side: записи learns для лент занятий ученика
         // (incoming/outdated/grades/now).
         $this->app->bind(
-            \App\Application\Learn\Ports\StudentLearnRecordsQueryInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentStudentLearnRecordsQuery::class,
+            StudentLearnRecordsQueryInterface::class,
+            EloquentStudentLearnRecordsQuery::class,
         );
         $this->app->bind(
-            \App\Application\LessonBlocks\Ports\LessonBlockRepositoryInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentLessonBlockRepository::class,
+            LessonBlockRepositoryInterface::class,
+            EloquentLessonBlockRepository::class,
         );
         $this->app->bind(
-            \App\Application\Tasks\Ports\TaskRepositoryInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentTaskRepository::class,
+            TaskRepositoryInterface::class,
+            EloquentTaskRepository::class,
         );
         $this->app->bind(
-            \App\Application\TasksProc\Ports\ProcTaskRepositoryInterface::class,
-            \App\Infrastructure\Persistence\Repositories\EloquentProcTaskRepository::class,
+            ProcTaskRepositoryInterface::class,
+            EloquentProcTaskRepository::class,
         );
 
         // Структура урока для снапшота и поиск resolver-пути генератора.
         $this->app->bind(
-            \App\Application\Learn\Ports\ProcedureResolverPathInterface::class,
-            \App\Infrastructure\Learn\EloquentProcedureResolverPath::class,
+            ProcedureResolverPathInterface::class,
+            EloquentProcedureResolverPath::class,
         );
         $this->app->bind(
-            \App\Application\Learn\Ports\LessonSnapshotAssemblerInterface::class,
-            \App\Infrastructure\Learn\EloquentLessonSnapshotAssembler::class,
+            LessonSnapshotAssemblerInterface::class,
+            EloquentLessonSnapshotAssembler::class,
         );
 
         // Генерация уникальных задач прохождения (сид по userId+learnId).
         $this->app->bind(
-            \App\Application\Learn\Ports\LearnQuestionsBuilderInterface::class,
-            \App\Infrastructure\Learn\EloquentLearnQuestionsBuilder::class,
+            LearnQuestionsBuilderInterface::class,
+            EloquentLearnQuestionsBuilder::class,
         );
         $this->app->bind(
-            \App\Application\Learn\Ports\SnapshotResolverInterface::class,
+            SnapshotResolverInterface::class,
             function ($app) {
                 if (config('learn.snapshot.driver', 's3') === 'hash') {
-                    return new \App\Infrastructure\Learn\HashSnapshotResolver(
-                        assembler: $app->make(\App\Application\Learn\Ports\LessonSnapshotAssemblerInterface::class),
-                        cache: $app->make(\Illuminate\Contracts\Cache\Repository::class),
+                    return new HashSnapshotResolver(
+                        assembler: $app->make(LessonSnapshotAssemblerInterface::class),
+                        cache: $app->make(Repository::class),
                         prefix: (string) config('learn.snapshot.prefix', 'learns/snapshots'),
                     );
                 }
 
-                return new \App\Infrastructure\Learn\S3SnapshotResolver(
-                    assembler: $app->make(\App\Application\Learn\Ports\LessonSnapshotAssemblerInterface::class),
-                    cache: $app->make(\Illuminate\Contracts\Cache\Repository::class),
-                    filesystems: $app->make(\Illuminate\Contracts\Filesystem\Factory::class),
+                return new S3SnapshotResolver(
+                    assembler: $app->make(LessonSnapshotAssemblerInterface::class),
+                    cache: $app->make(Repository::class),
+                    filesystems: $app->make(Factory::class),
                     disk: (string) config('learn.snapshot.disk', 's3_private'),
                     prefix: (string) config('learn.snapshot.prefix', 'learns/snapshots'),
                     cacheTtl: (int) config('learn.snapshot.cache_ttl', 3600),
@@ -192,7 +253,7 @@ class AppServiceProvider extends ServiceProvider
 
         // Чтение зафиксированного снапшота по хэшу (для отдачи в HTTP).
         $this->app->bind(
-            \App\Application\Learn\Ports\SnapshotReaderInterface::class,
+            SnapshotReaderInterface::class,
             function ($app) {
                 $disk = (string) config('learn.snapshot.disk', 's3_private');
                 $prefix = (string) config('learn.snapshot.prefix', 'learns/snapshots');
@@ -200,25 +261,25 @@ class AppServiceProvider extends ServiceProvider
                 // S3-режим: приватный диск + fallback на store-диск FileSets.
                 // Hash-режим — без S3: снапшоты лежат на store-диске.
                 return config('learn.snapshot.driver', 's3') === 's3'
-                    ? new \App\Infrastructure\Learn\S3SnapshotReader(
-                        filesystems: $app->make(\Illuminate\Contracts\Filesystem\Factory::class),
+                    ? new S3SnapshotReader(
+                        filesystems: $app->make(Factory::class),
                         disk: $disk,
                         prefix: $prefix,
                     )
-                    : new \App\Infrastructure\Learn\FileStorageSnapshotReader(prefix: $prefix);
+                    : new FileStorageSnapshotReader(prefix: $prefix);
             },
         );
 
         // История статусов: синхронная запись в learn_statuses.
         $this->app->bind(
-            \App\Application\Learn\Ports\StatusLoggerInterface::class,
-            \App\Infrastructure\Learn\DbStatusLogger::class,
+            StatusLoggerInterface::class,
+            DbStatusLogger::class,
         );
 
         // Список учеников учителя с агрегатами.
         $this->app->bind(
-            \App\Application\Learn\Ports\TeacherStudentsQueryInterface::class,
-            \App\Infrastructure\Persistence\Queries\EloquentTeacherStudentsQuery::class,
+            TeacherStudentsQueryInterface::class,
+            EloquentTeacherStudentsQuery::class,
         );
     }
 
@@ -260,15 +321,14 @@ class AppServiceProvider extends ServiceProvider
                 ->by(optional($request->user())->id ?: $request->ip());
         });
 
-
         // 1. Лимит для отправки писем (строгий)
         RateLimiter::for('verification-email', function (Request $request) {
             return Limit::perMinute(3) // Не более 3 писем в минуту
-            ->by($request->user()?->id ?: $request->ip())
+                ->by($request->user()?->id ?: $request->ip())
                 ->response(function (Request $request, array $headers) {
                     return response()->json([
                         'message' => 'Слишком много запросов на отправку письма. Подождите минуту.',
-                        'code'    => 'too_many_emails'
+                        'code' => 'too_many_emails',
                     ], 429, $headers);
                 });
         });
@@ -276,11 +336,11 @@ class AppServiceProvider extends ServiceProvider
         // 2. Лимит для проверки статуса (мягкий, чтобы не сломать Sanctum)
         RateLimiter::for('user-check', function (Request $request) {
             return Limit::perMinute(60) // 60 раз в минуту (1 раз в секунду)
-            ->by($request->user()?->id ?: $request->ip())
+                ->by($request->user()?->id ?: $request->ip())
                 ->response(function (Request $request, array $headers) {
                     return response()->json([
                         'message' => 'Слишком много проверок. Подождите немного.',
-                        'code'    => 'too_many_checks'
+                        'code' => 'too_many_checks',
                     ], 429, $headers);
                 });
         });

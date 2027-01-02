@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\BlockTypeController;
 use App\Http\Controllers\Api\CityController;
 use App\Http\Controllers\Api\CommunityController;
 use App\Http\Controllers\Api\CountryController;
+use App\Http\Controllers\Api\CourseImportController;
 use App\Http\Controllers\Api\CoursesController;
 use App\Http\Controllers\Api\CycleOverridesController;
 use App\Http\Controllers\Api\DeviceAccessController;
@@ -207,6 +208,39 @@ Route::middleware('auth:sanctum')->prefix('files')->group(function () {
     Route::delete('/preload/{modelName}/{modelId}', [FilesController::class, 'deleteTemp']);
 });
 
+// --- Импорт курсов из файлов (docs/courses-extarctor.md) ---
+Route::middleware('auth:sanctum')->prefix('course-imports')->group(function () {
+    $ci = CourseImportController::class;
+    Route::get('/', [$ci, 'index'])->name('api.course-imports.index');
+    Route::post('/', [$ci, 'store'])
+        ->middleware('throttle:files-upload')
+        ->name('api.course-imports.store');
+    Route::post('/async', [$ci, 'storeAsync'])
+        ->middleware('throttle:files-upload')
+        ->name('api.course-imports.store-async');
+    Route::get('/{importId}', [$ci, 'show'])->whereUuid('importId')->name('api.course-imports.show');
+    Route::post('/{importId}/approve', [$ci, 'approve'])
+        ->whereUuid('importId')
+        ->middleware('throttle:files-upload')
+        ->name('api.course-imports.approve');
+    Route::post('/{importId}/cancel', [$ci, 'cancel'])
+        ->whereUuid('importId')
+        ->name('api.course-imports.cancel');
+    Route::delete('/{importId}', [$ci, 'destroy'])
+        ->whereUuid('importId')
+        ->name('api.course-imports.destroy');
+    Route::get('/{importId}/course', [$ci, 'course'])
+        ->whereUuid('importId')
+        ->name('api.course-imports.course');
+    Route::get('/{importId}/images/{file}', [$ci, 'image'])
+        ->whereUuid('importId')
+        ->where('file', '[A-Za-z0-9._-]+')
+        ->name('api.course-imports.image');
+    Route::get('/{importId}/archive', [$ci, 'archive'])
+        ->whereUuid('importId')
+        ->name('api.course-imports.archive');
+});
+
 // --- Community: социальный граф (связи между пользователями) ---
 Route::middleware('auth:sanctum')->group(function () {
     // Типы связей текущего пользователя с количеством по каждому.
@@ -391,8 +425,6 @@ Route::middleware('auth:sanctum')->prefix('schedule')->group(function () {
 // --- Курсы (контракт: docs/course-api-spec.md) ---
 Route::middleware('auth:sanctum')->prefix('courses')->group(function () {
     $c = CoursesController::class;
-
-
 
     // Курс
     Route::get('/student-courses', [$c, 'student_courses']);

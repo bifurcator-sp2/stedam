@@ -102,6 +102,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         nginx supervisor gosu curl ca-certificates \
         libpq5 libicu72 libzip4 libpng16-16 libjpeg62-turbo libwebp7 libfreetype6 \
         liblz4-1 \
+        poppler-utils \
+        qpdf \
+        antiword \
+        libreoffice-writer-nogui \
     && rm -rf /var/lib/apt/lists/*
 
 # db:backup использует pg_dump/pg_restore. Сервер postgres:17, поэтому и

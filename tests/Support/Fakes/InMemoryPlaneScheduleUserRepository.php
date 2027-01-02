@@ -23,7 +23,7 @@ final class InMemoryPlaneScheduleUserRepository implements PlaneScheduleUserRepo
     public function findActive(PlaneScheduleId $planId, UserId $userId): ?PlaneScheduleUser
     {
         foreach ($this->enrollments as $enrollment) {
-            if (!$enrollment->isDeleted()
+            if (! $enrollment->isDeleted()
                 && $enrollment->planeScheduleId()->equals($planId)
                 && $enrollment->userId()->equals($userId)
             ) {
@@ -38,7 +38,7 @@ final class InMemoryPlaneScheduleUserRepository implements PlaneScheduleUserRepo
     {
         return array_values(array_filter(
             $this->enrollments,
-            static fn (PlaneScheduleUser $enrollment): bool => !$enrollment->isDeleted()
+            static fn (PlaneScheduleUser $enrollment): bool => ! $enrollment->isDeleted()
                 && $enrollment->planeScheduleId()->equals($planId),
         ));
     }
@@ -47,7 +47,7 @@ final class InMemoryPlaneScheduleUserRepository implements PlaneScheduleUserRepo
     {
         return array_values(array_filter(
             $this->enrollments,
-            static fn (PlaneScheduleUser $enrollment): bool => !$enrollment->isDeleted()
+            static fn (PlaneScheduleUser $enrollment): bool => ! $enrollment->isDeleted()
                 && $enrollment->userId()->equals($userId),
         ));
     }
@@ -58,7 +58,7 @@ final class InMemoryPlaneScheduleUserRepository implements PlaneScheduleUserRepo
 
         if ($enrollment->id() === null) {
             $enrollment = $enrollment->withId(new PlaneScheduleUserId($this->nextId++));
-        } elseif (!isset($this->enrollments[$enrollment->id()->value])) {
+        } elseif (! isset($this->enrollments[$enrollment->id()->value])) {
             throw PlaneScheduleUserNotFound::withId($enrollment->id()->value);
         }
 

@@ -7,6 +7,11 @@ use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use RuntimeException;
 
+/**
+ * @deprecated Legacy-класс периода до config/ai.php. Новый код использует
+ * AnswerGrader + OpenAiCompatibleDriver через LlmManager. Оставлен на
+ * переходный период для уже запущенных процессов pre-grader.
+ */
 class DeepSeekAnswerGrader
 {
     private string $apiKey;

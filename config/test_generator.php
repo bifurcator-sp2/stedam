@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 return [
 
-    'default_subject'    => 'math',
+    'default_subject' => 'math',
     'default_difficulty' => 0.5,
 
     /**
@@ -24,18 +24,18 @@ return [
     'subjects' => [
 
         'math' => [
-            'title'  => 'Математика',
+            'title' => 'Математика',
             'topics' => [
                 'arithmetic' => ['title' => 'Арифметика'],
-                'algebra'    => ['title' => 'Алгебра'],
-                'geometry'   => ['title' => 'Геометрия'],
+                'algebra' => ['title' => 'Алгебра'],
+                'geometry' => ['title' => 'Геометрия'],
             ],
         ],
 
         // Заготовки для будущих дисциплин. Пока topics пустые —
         // в /api/catalog они не отображаются, пока нет генераторов.
         'physics' => [
-            'title'  => 'Физика',
+            'title' => 'Физика',
             'topics' => [
                 // 'mechanics'   => ['title' => 'Механика'],
                 // 'electricity' => ['title' => 'Электричество'],
@@ -44,7 +44,7 @@ return [
         ],
 
         'chemistry' => [
-            'title'  => 'Химия',
+            'title' => 'Химия',
             'topics' => [
                 // 'inorganic' => ['title' => 'Неорганическая химия'],
                 // 'organic'   => ['title' => 'Органическая химия'],

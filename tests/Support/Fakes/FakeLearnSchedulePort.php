@@ -112,8 +112,7 @@ final class FakeLearnSchedulePort implements LearnSchedulePortInterface
                 && $learn->userId()->value === $studentId->value,
         ));
 
-        usort($learns, static fn (Learn $a, Learn $b): int =>
-            $a->id()?->value <=> $b->id()?->value
+        usort($learns, static fn (Learn $a, Learn $b): int => $a->id()?->value <=> $b->id()?->value
         );
 
         return $learns;
@@ -126,11 +125,10 @@ final class FakeLearnSchedulePort implements LearnSchedulePortInterface
             static fn (Learn $learn): bool => $learn->planeScheduleId() === $planeScheduleId->value
                 && $learn->status() === LearnStatus::Scheduled
                 && $learn->startedAt() === null
-                && !$learn->isArchived(),
+                && ! $learn->isArchived(),
         ));
 
-        usort($learns, static fn (Learn $a, Learn $b): int =>
-            $a->scheduleDate()?->value->getTimestamp() <=> $b->scheduleDate()?->value->getTimestamp()
+        usort($learns, static fn (Learn $a, Learn $b): int => $a->scheduleDate()?->value->getTimestamp() <=> $b->scheduleDate()?->value->getTimestamp()
             ?: $a->id()?->value <=> $b->id()?->value
         );
 
@@ -206,7 +204,7 @@ final class FakeLearnSchedulePort implements LearnSchedulePortInterface
 
             if (in_array($learn->status(), [LearnStatus::Created, LearnStatus::Scheduled], true)
                 && $learn->startedAt() === null
-                && !$learn->isArchived()
+                && ! $learn->isArchived()
             ) {
                 unset($this->items[$key]);
                 $deleted++;

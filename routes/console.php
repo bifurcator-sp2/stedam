@@ -141,3 +141,11 @@ Schedule::call(static fn () => QueueWorkerHeartbeatJob::dispatch())
     ->everyMinute()
     ->withoutOverlapping()
     ->onOneServer();
+
+// Импорт курсов из файлов: раз в сутки удаляем папки старше 7 дней
+// (docs/courses-extarctor.md). Запускается после очистки temp и health.
+Schedule::command('courses-imports:cleanup')
+    ->dailyAt('04:45')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->runInBackground();

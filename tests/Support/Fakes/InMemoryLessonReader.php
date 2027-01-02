@@ -72,7 +72,7 @@ final class InMemoryLessonReader implements LessonReaderInterface
     /**
      * Описать ветку таксономии: $taxonomyId и его потомки.
      *
-     * @param list<int> $subtreeIds
+     * @param  list<int>  $subtreeIds
      */
     public function setSubtree(int $taxonomyId, array $subtreeIds): void
     {

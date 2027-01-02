@@ -22,7 +22,7 @@ final class TestGeneratorServiceProvider extends ServiceProvider
     {
         $this->app->singleton(GeneratorDiscovery::class, function (): GeneratorDiscovery {
             return new GeneratorDiscovery(
-                basePath:      app_path('Infrastructure/Blocks/TestGenerator/Generators'),
+                basePath: app_path('Infrastructure/Blocks/TestGenerator/Generators'),
                 baseNamespace: 'App\\Infrastructure\\Blocks\\TestGenerator\\Generators',
             );
         });

@@ -9,6 +9,7 @@ use App\Domain\Learn\Events\LearnDone;
 use App\Domain\Learn\Events\LearnSaved;
 use App\Infrastructure\WebPush\Aes128GcmWebPushEncoder;
 use App\Infrastructure\WebPush\GuzzleWebPushTransport;
+use App\Infrastructure\WebPush\WebPushSender;
 use App\Infrastructure\WebPush\WebPushTransportInterface;
 use App\Listeners\Learn\SendBrowserPushForLearnCommentsChanged;
 use App\Listeners\Learn\SendBrowserPushForLearnStudentActivity;
@@ -33,7 +34,7 @@ use Illuminate\Support\ServiceProvider;
  *
  * Ключи пустые → транспорт всё равно биндится (чтобы приложение/тесты
  * стартовали), а реальные отправки падают с ошибкой и логируются
- * в {@see \App\Infrastructure\WebPush\WebPushSender}.
+ * в {@see WebPushSender}.
  */
 final class WebPushServiceProvider extends ServiceProvider
 {

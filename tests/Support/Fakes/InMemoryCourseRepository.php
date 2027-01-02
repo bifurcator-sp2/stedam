@@ -6,6 +6,7 @@ namespace Tests\Support\Fakes;
 
 use App\Application\Course\Ports\CourseRepositoryInterface;
 use App\Domain\Course\Entities\Course;
+use App\Domain\Course\Entities\CourseLesson;
 use App\Domain\Course\Entities\CourseTheme;
 use App\Domain\Course\ValueObjects\CourseId;
 use App\Domain\Course\ValueObjects\CourseThemeId;
@@ -94,7 +95,7 @@ final class InMemoryCourseRepository implements CourseRepositoryInterface
                 // Без фильтра по владельцу.
             } elseif ($ownerId === null) {
                 // Без владельца — только системные (гость), либо ничего.
-                if (!$includeSystem) {
+                if (! $includeSystem) {
                     continue;
                 }
 
@@ -104,19 +105,19 @@ final class InMemoryCourseRepository implements CourseRepositoryInterface
             } else {
                 // Свои + системные (если включены). Чужие — мимо.
                 if ($courseOwner === null) {
-                    if (!$includeSystem) {
+                    if (! $includeSystem) {
                         continue;
                     }
-                } elseif (!$courseOwner->equals($ownerId)) {
+                } elseif (! $courseOwner->equals($ownerId)) {
                     continue;
                 }
             }
 
-            if (!$this->matchesTaxonomy($course, $taxId)) {
+            if (! $this->matchesTaxonomy($course, $taxId)) {
                 continue;
             }
 
-            if (!$this->matchesSearch($course, $search)) {
+            if (! $this->matchesSearch($course, $search)) {
                 continue;
             }
 
@@ -136,11 +137,11 @@ final class InMemoryCourseRepository implements CourseRepositoryInterface
         $result = [];
 
         foreach ($this->items as $course) {
-            if (!($this->assignedStudentIds[$course->id()->value][$studentId->value] ?? false)) {
+            if (! ($this->assignedStudentIds[$course->id()->value][$studentId->value] ?? false)) {
                 continue;
             }
 
-            if (!$this->matchesTaxonomy($course, $taxId) || !$this->matchesSearch($course, $search)) {
+            if (! $this->matchesTaxonomy($course, $taxId) || ! $this->matchesSearch($course, $search)) {
                 continue;
             }
 
@@ -154,8 +155,7 @@ final class InMemoryCourseRepository implements CourseRepositoryInterface
      * Simple-пагинация поверх массива: как simplePaginate в БД — слайс
      * per_page элементов, hasMorePages() считается по наличию строк.
      *
-     * @param list<Course> $courses
-     * @return Paginator
+     * @param  list<Course>  $courses
      */
     private function paginate(array $courses, int $page, int $perPage): Paginator
     {
@@ -216,7 +216,7 @@ final class InMemoryCourseRepository implements CourseRepositoryInterface
     /**
      * Порядок как в Eloquent-репозитории: updated_at DESC, затем id DESC.
      *
-     * @param list<Course> $courses
+     * @param  list<Course>  $courses
      * @return list<Course>
      */
     private function sortedByUpdate(array $courses): array
@@ -243,7 +243,7 @@ final class InMemoryCourseRepository implements CourseRepositoryInterface
     /**
      * Создать тему с уже проставленным id (для restore курса с составом).
      *
-     * @param list<\App\Domain\Course\Entities\CourseLesson> $lessons
+     * @param  list<CourseLesson>  $lessons
      */
     public function theme(string $title, int $order, array $lessons = []): CourseTheme
     {

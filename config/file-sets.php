@@ -1,4 +1,9 @@
 <?php
+
+use App\Files\ImageMaker;
+use App\Files\ThumbnailMaker;
+use App\Models\FileSet;
+
 // config/file-sets.php
 
 return [
@@ -10,7 +15,7 @@ return [
     */
 
     'max_images' => (int) env('FILE_SETS_MAX_IMAGES', 100),
-    'max_files'  => (int) env('FILE_SETS_MAX_FILES', 20),
+    'max_files' => (int) env('FILE_SETS_MAX_FILES', 20),
 
     /*
     |--------------------------------------------------------------------------
@@ -18,7 +23,7 @@ return [
     |--------------------------------------------------------------------------
     */
 
-    'temp_disk'  => env('FILE_SETS_TEMP_DISK', 'public'),
+    'temp_disk' => env('FILE_SETS_TEMP_DISK', 'public'),
     'store_disk' => env('FILE_SETS_STORE_DISK', 'public'),
 
     /*
@@ -47,7 +52,7 @@ return [
     |
     */
 
-    'file_set_model' => \App\Models\FileSet::class,
+    'file_set_model' => FileSet::class,
 
     /*
     |--------------------------------------------------------------------------
@@ -66,7 +71,7 @@ return [
     |
     */
 
-    'thumbnail_maker' => \App\Files\ThumbnailMaker::class,
+    'thumbnail_maker' => ThumbnailMaker::class,
 
     /*
 |--------------------------------------------------------------------------
@@ -78,7 +83,7 @@ return [
 |
 */
 
-    'thumbnail_width'   => (int) env('FILE_SETS_THUMB_WIDTH', 300),
+    'thumbnail_width' => (int) env('FILE_SETS_THUMB_WIDTH', 300),
     'thumbnail_quality' => (int) env('FILE_SETS_THUMB_QUALITY', 85),
     /*
 |--------------------------------------------------------------------------
@@ -94,8 +99,8 @@ return [
 |
 */
 
-    'image_maker'   => \App\Files\ImageMaker::class,
-    'image_width'   => (int)  env('FILE_SETS_IMAGE_WIDTH', 1024),
+    'image_maker' => ImageMaker::class,
+    'image_width' => (int) env('FILE_SETS_IMAGE_WIDTH', 1024),
     'image_upscale' => (bool) env('FILE_SETS_IMAGE_UPSCALE', false),
-    'image_quality' => (int)  env('FILE_SETS_IMAGE_QUALITY', 85),
+    'image_quality' => (int) env('FILE_SETS_IMAGE_QUALITY', 85),
 ];

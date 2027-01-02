@@ -54,7 +54,6 @@ class StedamPanelProvider extends PanelProvider
             ])
             ->authMiddleware([
                 Authenticate::class,
-            ])
-            ;
+            ]);
     }
 }

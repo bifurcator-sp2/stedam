@@ -2,11 +2,15 @@
 
 namespace App\Infrastructure\Grade;
 
+use App\Application\AI\DTO\ModelTaskContext;
+use App\Application\AI\DTO\UsageCollector;
+use App\Application\AI\Services\ModelTaskRunner;
 use App\Application\Course\DTOs\LessonPreGrade;
+use App\Application\Course\Strategies\LessonPreGradeEstimator;
 use App\Application\Learn\Ports\LearnRepositoryInterface;
 use App\Application\Learn\Ports\SnapshotReaderInterface;
-use App\Application\Course\Strategies\LessonPreGradeEstimator;
 use App\Enums\LearnGradeStatus;
+use App\Infrastructure\AI\LlmManager;
 use App\Infrastructure\Blocks\TestsResolver;
 use App\Models\LearnGrade;
 use Illuminate\Support\Facades\Log;
@@ -18,8 +22,10 @@ final readonly class MLpregrader
         private StrokesRender $render,
         private LearnRepositoryInterface $learns,
         private SnapshotReaderInterface $snapshots,
-    ) {
-    }
+        private AnswerGrader $grader,
+        private LlmManager $llm,
+        private ModelTaskRunner $tasks,
+    ) {}
 
     /**
      * Предварительная обработка одной оценки: рендер вайтбордов из answers
@@ -37,6 +43,10 @@ final readonly class MLpregrader
     public function pregrade(LearnGrade $grade, ?string $workerId = null, ?int $leaseSeconds = null): void
     {
         try {
+            // Резолвим провайдера/модель на задачу pregrade до начала работы:
+            // ошибка конфига должна валить весь learn, а не отдельные задания.
+            $model = $this->llm->forTask('learn.pre_grade');
+
             // Сердцебиение аренды: возобновляется только владельцем строки.
             $heartbeat = function () use ($grade, $workerId, $leaseSeconds): bool {
                 if ($workerId === null || $leaseSeconds === null) {
@@ -68,7 +78,6 @@ final readonly class MLpregrader
             // Рендер/чтение ответов тоже может быть долгим — продлеваем lease.
             $heartbeat();
 
-            $grader = new DeepSeekAnswerGrader();
             $results = [];
 
             $startedAt = microtime(true);
@@ -85,7 +94,7 @@ final readonly class MLpregrader
                 $strokeBlocks = is_array($studentAnswer) && is_array($studentAnswer['strokeBlocks'] ?? null)
                     ? $studentAnswer['strokeBlocks']
                     : [];
-                $width  = (int) ($studentAnswer['width'] ?? 854);
+                $width = (int) ($studentAnswer['width'] ?? 854);
                 $height = (int) ($studentAnswer['height'] ?? 314);
 
                 // render->stream в цикле: каждый PNG живёт только до конца
@@ -100,20 +109,37 @@ final readonly class MLpregrader
                 );
 
                 try {
-                    $verdict = $grader->grade(
-                        questionHtml:  (string) ($test['task'] ?? ''),
-                        referenceHtml: (string) ($test['solution'] ?? ''),
-                        studentPng:    $studentPng,
+                    $verdict = $this->tasks->run(
+                        new ModelTaskContext(
+                            task: AnswerGrader::class,
+                            provider: $model->provider,
+                            model: $model->model,
+                            object: 'learn_grade',
+                            objectId: (string) $grade->id,
+                            meta: [
+                                'order' => $test['order'] ?? null,
+                                'complexity' => $test['complexity'] ?? null,
+                            ],
+                        ),
+                        function (UsageCollector $usage) use ($model, $test, $studentPng): array {
+                            return $this->grader->grade(
+                                questionHtml: (string) ($test['task'] ?? ''),
+                                referenceHtml: (string) ($test['solution'] ?? ''),
+                                studentPng: $studentPng,
+                                client: $model->driver,
+                                usage: $usage,
+                            );
+                        },
                     );
                     $checkedTests++;
                     $totalTokens += (int) ($verdict['tokens'] ?? 0);
                     $results[] = [
-                        'order'      => $test['order'] ?? null,
+                        'order' => $test['order'] ?? null,
                         'complexity' => $test['complexity'] ?? null,
-                        'score'      => $verdict['score'],
+                        'score' => $verdict['score'],
                         'confidence' => $verdict['confidence'],
-                        'comment'    => $verdict['comments'] ?? '',
-                        'tokens'     => $verdict['tokens'],
+                        'comment' => $verdict['comments'] ?? '',
+                        'tokens' => $verdict['tokens'],
                     ];
                 } catch (Throwable $e) {
                     /*Log::warning('ML pregrade test failed', [
@@ -125,12 +151,12 @@ final readonly class MLpregrader
                     // Задание не прошло проверку — пишем ошибку в results,
                     // оно не учитывается в средних значениях.
                     $results[] = [
-                        'order'      => $test['order'] ?? null,
+                        'order' => $test['order'] ?? null,
                         'complexity' => $test['complexity'] ?? null,
-                        'score'      => null,
+                        'score' => null,
                         'confidence' => null,
-                        'comment'    => '',
-                        'error'      => $e->getMessage(),
+                        'comment' => '',
+                        'error' => $e->getMessage(),
                     ];
                 } finally {
                     if (is_resource($studentPng)) {
@@ -141,11 +167,11 @@ final readonly class MLpregrader
                 // Аренда потеряна (recovery вернул строку в pending или её
                 // забрал другой воркер) — дальше считать нет смысла, финал
                 // всё равно не применится.
-                if (!$heartbeat()) {
+                if (! $heartbeat()) {
                     Log::warning('ML pregrade: lease lost during processing, aborting', [
                         'grade_id' => $grade->id,
-                        'worker'   => $workerId,
-                        'order'    => $test['order'] ?? null,
+                        'worker' => $workerId,
+                        'order' => $test['order'] ?? null,
                     ]);
 
                     return;
@@ -164,7 +190,7 @@ final readonly class MLpregrader
 
             // Предварительная оценка и уверенность — по одной методике
             // GradeRender.vue (средневзвешенные по сложности заданий).
-            $estimate = (new LessonPreGradeEstimator())
+            $estimate = (new LessonPreGradeEstimator)
                 ->estimate(LessonPreGrade::fromArray($results));
 
             $coverage = $totalTests > 0 ? $checkedTests / $totalTests : 0.0;
@@ -191,21 +217,21 @@ final readonly class MLpregrader
                         ->orWhere('pre_grade_lease_until', '>', now());
                 })
                 ->update([
-                    'status'                => LearnGradeStatus::PreGraded->value,
-                    'error'                 => null,
-                    'pre_grade'             => $preGrade,
-                    'pre_grade_confidence'  => $preGradeConfidence,
-                    'pre_grade_coverage'    => $coverage,
-                    'pre_grade_info'        => json_encode($results, JSON_UNESCAPED_UNICODE),
+                    'status' => LearnGradeStatus::PreGraded->value,
+                    'error' => null,
+                    'pre_grade' => $preGrade,
+                    'pre_grade_confidence' => $preGradeConfidence,
+                    'pre_grade_coverage' => $coverage,
+                    'pre_grade_info' => json_encode($results, JSON_UNESCAPED_UNICODE),
                     // Методика ровно в форме ответа /courses/pre-grade-estimate.
-                    'pre_grade_estimate'    => json_encode(
+                    'pre_grade_estimate' => json_encode(
                         $estimate->toArray(),
                         JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
                     ),
-                    'pre_grade_cost'        => (float) $totalTokens,
-                    'pre_grade_time'        => $elapsedSeconds,
-                    'pre_grade_memory'      => $peakMemoryMb,
-                    'pre_grade_worker'      => null,
+                    'pre_grade_cost' => (float) $totalTokens,
+                    'pre_grade_time' => $elapsedSeconds,
+                    'pre_grade_memory' => $peakMemoryMb,
+                    'pre_grade_worker' => null,
                     'pre_grade_lease_until' => null,
                 ]);
 
@@ -214,7 +240,7 @@ final readonly class MLpregrader
                 // забрал другой воркер) — результат не применяем.
                 Log::warning('ML pregrade: lease lost, result discarded', [
                     'grade_id' => $grade->id,
-                    'worker'   => $workerId,
+                    'worker' => $workerId,
                 ]);
             }
         } catch (Throwable $e) {
@@ -226,17 +252,17 @@ final readonly class MLpregrader
                     fn ($query) => $query->where('pre_grade_worker', $workerId),
                 )
                 ->update([
-                    'status'                => LearnGradeStatus::Failed->value,
-                    'error'                 => $e->getMessage(),
-                    'pre_grade_worker'      => null,
+                    'status' => LearnGradeStatus::Failed->value,
+                    'error' => $e->getMessage(),
+                    'pre_grade_worker' => null,
                     'pre_grade_lease_until' => null,
                 ]);
 
             if ($updated === 0) {
                 Log::warning('ML pregrade: lease lost on failure, status untouched', [
                     'grade_id' => $grade->id,
-                    'worker'   => $workerId,
-                    'error'    => $e->getMessage(),
+                    'worker' => $workerId,
+                    'error' => $e->getMessage(),
                 ]);
             }
 

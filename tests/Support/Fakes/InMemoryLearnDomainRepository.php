@@ -97,12 +97,10 @@ final class InMemoryLearnDomainRepository implements LearnDomainRepositoryInterf
     {
         $domains = array_values(array_filter(
             $this->domains,
-            static fn (LearnDomain $domain): bool =>
-                $domain->updatedAt()->getTimestamp() > $since->getTimestamp(),
+            static fn (LearnDomain $domain): bool => $domain->updatedAt()->getTimestamp() > $since->getTimestamp(),
         ));
 
-        usort($domains, static fn (LearnDomain $a, LearnDomain $b): int =>
-            $a->id()?->value <=> $b->id()?->value
+        usort($domains, static fn (LearnDomain $a, LearnDomain $b): int => $a->id()?->value <=> $b->id()?->value
         );
 
         return $domains;
@@ -126,7 +124,7 @@ final class InMemoryLearnDomainRepository implements LearnDomainRepositoryInterf
             return $this->add($domain);
         }
 
-        if (!isset($this->domains[$domain->id()->value])) {
+        if (! isset($this->domains[$domain->id()->value])) {
             throw LearnDomainNotFound::withId($domain->id()->value);
         }
 
@@ -139,7 +137,7 @@ final class InMemoryLearnDomainRepository implements LearnDomainRepositoryInterf
     {
         $id = $domain->id();
 
-        if ($id === null || !isset($this->domains[$id->value])) {
+        if ($id === null || ! isset($this->domains[$id->value])) {
             throw LearnDomainNotFound::withId($id?->value ?? 0);
         }
 
@@ -173,25 +171,25 @@ final class InMemoryLearnDomainRepository implements LearnDomainRepositoryInterf
         $items = array_values(array_filter(
             $this->domains,
             static function (LearnDomain $domain) use ($all, $ownerIds, $enrolledDomainIds, $term): bool {
-                if (!$domain->type()->isGroup()) {
+                if (! $domain->type()->isGroup()) {
                     return false;
                 }
 
-                if (!$all) {
+                if (! $all) {
                     $visible = in_array($domain->userId()->value, $ownerIds, true)
                         || in_array($domain->id()?->value, $enrolledDomainIds, true);
 
-                    if (!$visible) {
+                    if (! $visible) {
                         return false;
                     }
                 }
 
                 if ($term !== '') {
                     $haystack = mb_strtolower(
-                        $domain->title()->value . ' ' . ($domain->description() ?? ''),
+                        $domain->title()->value.' '.($domain->description() ?? ''),
                     );
 
-                    if (!str_contains($haystack, $term)) {
+                    if (! str_contains($haystack, $term)) {
                         return false;
                     }
                 }

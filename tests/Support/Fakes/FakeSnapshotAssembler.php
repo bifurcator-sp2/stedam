@@ -19,7 +19,7 @@ final class FakeSnapshotAssembler implements LessonSnapshotAssemblerInterface
     public int $calls = 0;
 
     /**
-     * @param array<int, array<string, mixed>> $payloads
+     * @param  array<int, array<string, mixed>>  $payloads
      */
     public function __construct(array $payloads = [])
     {

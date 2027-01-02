@@ -41,6 +41,6 @@ final class FakeLearnProgressPort implements LearnProgressPortInterface
 
     private function key(int $planeScheduleId, int $lessonId): string
     {
-        return $planeScheduleId . ':' . $lessonId;
+        return $planeScheduleId.':'.$lessonId;
     }
 }

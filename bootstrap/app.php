@@ -11,6 +11,9 @@ use App\Domain\Course\Exceptions\CourseLessonAlreadyInCourse;
 use App\Domain\Course\Exceptions\CourseLessonNotInTheme;
 use App\Domain\Course\Exceptions\CourseLocaleChangeDenied;
 use App\Domain\Course\Exceptions\CourseTaxonomyChangeDenied;
+use App\Domain\CourseImport\Exceptions\CourseImportExpired;
+use App\Domain\CourseImport\Exceptions\CourseImportNotFound;
+use App\Domain\CourseImport\Exceptions\InvalidCourseImportTransition;
 use App\Domain\Course\Exceptions\CourseThemeNotFound;
 use App\Domain\Course\Exceptions\InvalidCompletion;
 use App\Domain\Course\Exceptions\InvalidCourseGrade;
@@ -117,6 +120,26 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->dontReport([
             RedirectConflict::class,
         ]);
+
+        // Импорт курсов: контракт ошибок — docs/courses-extarctor.md.
+        $exceptions->render(function (CourseImportNotFound $e) {
+            return response()->json([
+                'message' => 'Импорт курса не найден.',
+                'code' => 'course_import_not_found',
+            ], 404);
+        });
+        $exceptions->render(function (InvalidCourseImportTransition $e) {
+            return response()->json([
+                'message' => 'Операция недоступна в текущем статусе импорта.',
+                'code' => 'invalid_status',
+            ], 409);
+        });
+        $exceptions->render(function (CourseImportExpired $e) {
+            return response()->json([
+                'message' => 'Срок хранения импорта истёк. Загрузите файл заново.',
+                'code' => 'import_expired',
+            ], 410);
+        });
 
         // Application-исключения контекста Learn → HTTP.
         $exceptions->render(function (LearnNotFound $e) {
